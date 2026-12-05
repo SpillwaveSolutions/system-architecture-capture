@@ -48,6 +48,13 @@ the this to what when where which who why with we our you your should""".split()
 
 SECTION_CHARS = 2000
 
+# Lab levers (off until measured): weight of the keyword BM25 field, and the
+# multi-keyword boost (score x (1 + COORD_WEIGHT * share of query words present)).
+import os as _os
+
+KEYWORD_WEIGHT = float(_os.environ.get("SAC_KEYWORD_WEIGHT", "0") or 0)
+COORD_WEIGHT = float(_os.environ.get("SAC_COORD_WEIGHT", "0") or 0)
+
 # Write-event audit records are provenance, not knowledge; they echo concept titles.
 AUDIT_DIRS = {"write-events"}
 
@@ -66,6 +73,16 @@ _IDENT = re.compile(
 )
 _CONST_VAL = re.compile(r"\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*[:=]\s*([^\s,;)]+)")
 _SECTION_START = re.compile(r"^(?=(?:async def |def |class |    (?:async )?def |#{1,3} ))", re.M)
+
+
+# Keyword field: literal values a reader names in plain words ("Claude Code",
+# "copy", "registry.yaml", "--symlink", "anthropic") rather than identifiers.
+_STR_LIT = re.compile(r"""(?<![A-Za-z0-9_])(?:'([^'\n]{2,80})'|"([^"\n]{2,80})")""")
+_FLAG = re.compile(r"(?<![\w-])--?[a-z][a-z0-9-]{1,30}")
+_IMPORT = re.compile(r"^\s*(?:from\s+([A-Za-z_][\w.]*)\s+import|import\s+([A-Za-z_][\w.]*))", re.M)
+_ENV = re.compile(r"""(?:environ(?:\.get)?\s*[\[(]\s*|getenv\s*\(\s*)['"]([A-Z][A-Z0-9_]+)['"]""")
+FACET_KEYS = ("type", "language", "technology", "vendor", "system", "service", "environment",
+              "platform", "ecosystem", "owners", "source_path")
 
 
 def _stem(t: str) -> str:
@@ -101,6 +118,44 @@ def ident_tokens(text: str) -> list[str]:
     for _name, val in _CONST_VAL.findall(text):
         out.append(val.strip("'\"").lower())
     return out
+
+
+def keyword_tokens(text: str, fm: dict | None = None) -> list[str]:
+    """Literal keywords: short string literals (names, paths, modes, file names),
+    CLI flags, imported packages, env var names, and frontmatter facets. Each is
+    indexed whole and as its words, so several keywords can be combined."""
+    out: list[str] = []
+
+    def add(val: str) -> None:
+        val = val.strip().lower()
+        if not val or len(val) > 80:
+            return
+        out.append(val)
+        words = [t for t in re.findall(r"[a-z0-9]+", val) if t not in STOP and len(t) > 1]
+        if len(words) > 1 or (words and words[0] != val):
+            out.extend(_stem(w) for w in words)
+
+    for a, b in _STR_LIT.findall(text):
+        lit = a or b
+        if len(lit.split()) <= 6 and not lit.startswith(("%", "{", "\\")):
+            add(lit)
+    for f in _FLAG.findall(text):
+        add(f)
+    for a, b in _IMPORT.findall(text):
+        add((a or b).split(".")[0])
+    for e in _ENV.findall(text):
+        add(e)
+    for k in FACET_KEYS if fm else ():
+        v = fm.get(k)
+        for x in (v if isinstance(v, list) else [v] if v else []):
+            add(str(x))
+    return out
+
+
+def _coord(query_words: list[str], doc_words: set[str]) -> float:
+    """Share of distinct query words the document contains (Lucene's coord)."""
+    qs = set(query_words)
+    return len(qs & doc_words) / len(qs) if qs else 0.0
 
 
 class BM25:
@@ -170,7 +225,11 @@ def search(
     sections: int = 0,
     summaries: int = 8,
     exclude: set[str] | None = None,
+    keywords: float | None = None,
+    coord: float | None = None,
 ) -> dict:
+    keywords = KEYWORD_WEIGHT if keywords is None else keywords
+    coord = COORD_WEIGHT if coord is None else coord
     terms = _query_terms(query)
     engine = "scan"
     files: list[Path] | None = None
@@ -224,6 +283,14 @@ def search(
     scores = base.score(q)
     for r, v in ident.score(qi).items():
         scores[r] = scores.get(r, 0.0) + v
+    if keywords:
+        kw = BM25({r: keyword_tokens(body, fm) for r, (fm, body, _t) in docs.items()})
+        for r, v in kw.score(keyword_tokens(query) + q).items():
+            scores[r] = scores.get(r, 0.0) + keywords * v
+    if coord:
+        for r, (fm, body, _t) in docs.items():
+            words = set(tokenize(_summary_text(fm) + "\n" + body)) | set(ident_tokens(body + " " + r))
+            scores[r] = scores.get(r, 0.0) * (1 + coord * _coord(q, words))
 
     scores = _collapse_stubs(bundle, docs, scores)
     ranked = sorted((r for r, s in scores.items() if s > 0), key=lambda r: (-scores[r], r))
@@ -253,6 +320,8 @@ def search(
             query,
             sections,
             exclude or set(),
+            keywords=keywords,
+            coord=coord,
         )
         out["summaries"] = [
             {k: x[k] for k in ("path", "title", "type", "description")} for x in results[:summaries]
@@ -295,7 +364,8 @@ def _collapse_stubs(bundle: Path, docs: dict, scores: dict[str, float]) -> dict[
 
 
 def best_sections(
-    bodies: dict[str, str], order: list[str], query: str, n: int, exclude: set[str]
+    bodies: dict[str, str], order: list[str], query: str, n: int, exclude: set[str],
+    *, keywords: float = 0.0, coord: float = 0.0,
 ) -> list[dict]:
     """Score every section of the given bodies against the query; return the best n."""
     pool: dict[str, tuple[str, int, str]] = {}
@@ -308,7 +378,16 @@ def best_sections(
     if not pool:
         return []
     bm = BM25({k: tokenize(v[2]) + ident_tokens(v[2]) for k, v in pool.items()})
-    sc = bm.score(tokenize(query) + ident_tokens(query))
+    q = tokenize(query)
+    sc = bm.score(q + ident_tokens(query))
+    if keywords:
+        kw = BM25({k: keyword_tokens(v[2]) for k, v in pool.items()})
+        for k, v in kw.score(keyword_tokens(query) + q).items():
+            sc[k] = sc.get(k, 0.0) + keywords * v
+    if coord:
+        for k, v in pool.items():
+            words = set(tokenize(v[2])) | set(ident_tokens(v[2]))
+            sc[k] = sc.get(k, 0.0) * (1 + coord * _coord(q, words))
     rank = {p: r for r, p in enumerate(order)}
     best = sorted(pool, key=lambda k: (-sc.get(k, 0.0), rank[pool[k][0]], pool[k][1]))[:n]
     best.sort(key=lambda k: (rank[pool[k][0]], pool[k][1]))
