@@ -11,9 +11,18 @@ Works on **Claude Code**, **Grok Build**, **Codex**, **Cursor**, **OpenCode**, *
 | | |
 |---|---|
 | **Plugin name** | `system-architecture-capture` |
-| **Version** | 0.5.7 |
+| **Version** | 0.6.0 |
 | **License** | MIT |
 | **Depends on** | [PKC](https://github.com/SpillwaveSolutions/project-knowledge-capture) · [OKF](https://github.com/SpillwaveSolutions/okf-plugin) |
+
+## Code retrieval (0.6.0)
+
+Python module pages carry their code, constants with values, and two-level
+"Used by" back-references. `sac_search.py` ranks with BM25 plus an identifier
+field and can return the best sections instead of whole pages
+(`--sections 6 --summaries 8`). `architecture-retriever` reads those and runs
+up to two identifier follow-up rounds. Measured on frozen questions with a
+blind judge before release: see [docs/retrieval-lab.md](docs/retrieval-lab.md).
 
 ## Multi-host
 

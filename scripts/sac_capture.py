@@ -15,10 +15,30 @@ from sac_common import (  # noqa: E402
     path_for_type,
     refresh_catalog_index,
     resolve_knowledge_root,
+    scrub_code,
     slugify,
     write_knowledge,
 )
 from sac_scan import full_scan  # noqa: E402
+
+
+def module_code_body(py: list[dict]) -> str:
+    """Module page sections the retrieval lab measured: docstring, constants with
+    values, the code itself, and two-level Used-by back-references. Secrets and
+    PII in the code and constants are scrubbed before they reach the brain."""
+    out: list[str] = []
+    for p in py:
+        if p.get("docstring"):
+            out.append(p["docstring"].strip() + "\n")
+        if p.get("constants"):
+            consts = scrub_code("\n".join(f"- `{c}`" for c in p["constants"]))[0]
+            out.append("## Constants\n\n" + consts + "\n")
+        if p.get("code"):
+            code = scrub_code(p["code"].rstrip())[0]
+            out.append(f"## Code\n\nSource: `{p['path']}`\n\n```python\n{code}\n```\n")
+        if p.get("used_by"):
+            out.append("## Used by (other modules)\n\n" + "\n".join(p["used_by"]) + "\n")
+    return "\n".join(out)
 
 
 def capture_scan(bundle: Path, scan: dict, *, system_name: str = "System", author: str) -> dict:
@@ -372,14 +392,25 @@ def capture_scan(bundle: Path, scan: dict, *, system_name: str = "System", autho
             + ("\n".join(f"- `{f}`" for f in files[:40]) or "_None._")
             + "\n"
         )
+        py = mod.get("python") or []
+        description = f"{mod.get('language')} module {mod['name']}"
+        symbol_tags: list[str] = []
+        if py:
+            body += "\n" + module_code_body(py)
+            first = next((p["summary"] for p in py if p.get("summary")), "")
+            if first:
+                description = first[:300]
+            for p in py:
+                symbol_tags += p.get("symbols") or []
         _, st = write_concept(
             bundle,
             rel,
             {
                 "type": "Module",
                 "title": mod["name"],
-                "description": f"{mod.get('language')} module {mod['name']}",
-                "tags": ["sac", "module", mod.get("language") or "code"],
+                "description": description,
+                "tags": ["sac", "module", mod.get("language") or "code"]
+                + list(dict.fromkeys(symbol_tags))[:15],
                 "language": mod.get("language"),
                 "status": "active",
                 "truth_state": "current",
@@ -387,6 +418,7 @@ def capture_scan(bundle: Path, scan: dict, *, system_name: str = "System", autho
                 "source": "sac-scan",
                 "generated": True,
                 "source_path": mod.get("path"),
+                **({"test_code": True} if mod.get("test") else {}),
                 "links": [{"target": f"/{sys_path}", "rel": "part_of"}],
                 "stable_timestamp": True,
             },
@@ -420,6 +452,7 @@ def capture_scan(bundle: Path, scan: dict, *, system_name: str = "System", autho
                 "source": "sac-scan",
                 "generated": True,
                 "source_path": cls.get("path"),
+                **({"test_code": True} if cls.get("test") else {}),
                 "links": links,
                 "stable_timestamp": True,
             },
@@ -453,6 +486,7 @@ def capture_scan(bundle: Path, scan: dict, *, system_name: str = "System", autho
                 "source": "sac-scan",
                 "generated": True,
                 "source_path": fn.get("path"),
+                **({"test_code": True} if fn.get("test") else {}),
                 "links": links,
                 "stable_timestamp": True,
             },
@@ -484,6 +518,7 @@ def capture_scan(bundle: Path, scan: dict, *, system_name: str = "System", autho
                 "source": "sac-scan",
                 "generated": True,
                 "source_path": meth.get("path"),
+                **({"test_code": True} if meth.get("test") else {}),
                 "links": links,
                 "stable_timestamp": True,
             },

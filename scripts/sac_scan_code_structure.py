@@ -8,6 +8,7 @@ for the architecture second brain (ownership, blast radius, design-time packs).
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import sys
@@ -92,8 +93,24 @@ SKIP_FUNCS = {
 }
 
 
-def scan_code_structure(root: Path, *, max_files: int = 4000, max_per_file: int = 80) -> dict:
+def scan_code_structure(
+    root: Path,
+    *,
+    max_files: int = 4000,
+    max_per_file: int = 80,
+    code_bodies: bool = True,
+    max_code_chars: int = 60_000,
+) -> dict:
+    """Scan modules, classes, functions and methods.
+
+    ``code_bodies`` (default on) adds, for Python modules, what the retrieval lab
+    found answers code questions: the module docstring, its UPPER_CASE constants
+    with values, the module source (capped at ``max_code_chars``), and two-level
+    "Used by" back-references (which functions in other modules use each name,
+    and who reaches those). See docs/retrieval-lab.md.
+    """
     root = root.resolve()
+    py_sources: list[tuple[str, str, str]] = []  # (rel, module slug, text)
     modules: dict[str, dict] = {}
     classes: list[dict] = []
     functions: list[dict] = []
@@ -127,8 +144,11 @@ def scan_code_structure(root: Path, *, max_files: int = 4000, max_per_file: int 
                 "language": lang,
                 "path": str(Path(rel).parent).replace("\\", "/"),
                 "files": [],
+                "test": _is_test_path(rel),
             }
         modules[mod_slug]["files"].append(rel)
+        if code_bodies and lang == "python" and not _is_test_path(rel):
+            py_sources.append((rel, mod_slug, text))
 
         crx = CLASS_RX.get(lang)
         if crx:
@@ -141,6 +161,7 @@ def scan_code_structure(root: Path, *, max_files: int = 4000, max_per_file: int 
                     "module_name": mod_name,
                     "language": lang,
                     "path": rel,
+                    "test": _is_test_path(rel),
                     "kind": "Class",
                 })
                 # methods inside class block (heuristic: indented defs after class)
@@ -162,6 +183,7 @@ def scan_code_structure(root: Path, *, max_files: int = 4000, max_per_file: int 
                                 "module": mod_slug,
                                 "language": lang,
                                 "path": rel,
+                                "test": _is_test_path(rel),
                             })
 
         frx = FUNC_RX.get(lang)
@@ -185,10 +207,14 @@ def scan_code_structure(root: Path, *, max_files: int = 4000, max_per_file: int 
                     "module_name": mod_name,
                     "language": lang,
                     "path": rel,
+                    "test": _is_test_path(rel),
                 })
                 count += 1
                 if count >= max_per_file:
                     break
+
+    if code_bodies and py_sources:
+        _enrich_python_modules(modules, py_sources, max_code_chars)
 
     return {
         "modules": list(modules.values()),
@@ -198,6 +224,178 @@ def scan_code_structure(root: Path, *, max_files: int = 4000, max_per_file: int 
         "file_count": n_files,
         "count": len(modules) + len(classes) + len(functions) + len(methods),
     }
+
+
+# ---------- Python code bodies and Used-by back-references ----------
+
+
+def _is_test_path(rel: str) -> bool:
+    """Tests are left out of code bodies and Used-by lines (the lab measured the brain without them)."""
+    parts = Path(rel).parts
+    name = parts[-1]
+    return any(p in ("tests", "test") for p in parts[:-1]) or name.startswith("test_") \
+        or name.endswith("_test.py") or name == "conftest.py"
+
+
+def _py_module_name(rel: str) -> str:
+    return _module_name(rel, "python")
+
+
+def _short_value(node: ast.AST, cap: int = 60) -> str:
+    try:
+        text = ast.unparse(node)
+    except Exception:  # pragma: no cover - unparse failures are rare
+        return "..."
+    text = " ".join(text.split())
+    return text if len(text) <= cap else text[: cap - 3] + "..."
+
+
+def _constants(tree: ast.Module) -> list[str]:
+    out = []
+    for n in tree.body:
+        target = None
+        value = None
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            target, value = n.targets[0].id, n.value
+        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.value is not None:
+            target, value = n.target.id, n.value
+        if target and target.isupper() and len(target) > 1:
+            out.append(f"{target} = {_short_value(value)}")
+    return out
+
+
+def _top_names(tree: ast.Module) -> list[str]:
+    names: list[str] = []
+    for n in tree.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.append(n.name)
+        elif isinstance(n, ast.ClassDef):
+            names.append(n.name)
+            names += [
+                m.name for m in n.body
+                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and not m.name.startswith("__")
+            ]
+        elif isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
+                and n.targets[0].id.isupper():
+            names.append(n.targets[0].id)
+    return list(dict.fromkeys(names))
+
+
+def _reference_index(trees: dict[str, ast.Module]) -> dict[str, set[str]]:
+    """name -> {"module: Class.func", ...} for every Name / attribute use, by enclosing def."""
+    refs: dict[str, set[str]] = {}
+    for mod, tree in trees.items():
+        def visit(node: ast.AST, where: str) -> None:
+            for ch in ast.iter_child_nodes(node):
+                w = where
+                if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    w = f"{where}.{ch.name}" if where else ch.name
+                    for b in getattr(ch, "bases", []):
+                        nm = b.id if isinstance(b, ast.Name) else getattr(b, "attr", None)
+                        if nm:
+                            refs.setdefault(nm, set()).add(f"{mod}: {w} (subclass)")
+                nm = ch.id if isinstance(ch, ast.Name) else ch.attr if isinstance(ch, ast.Attribute) else None
+                if nm and not nm.startswith("__"):
+                    refs.setdefault(nm, set()).add(f"{mod}: {w or '<module>'}")
+                if isinstance(ch, ast.ImportFrom):
+                    for a in ch.names:
+                        refs.setdefault(a.name, set()).add(f"{mod}: import")
+                visit(ch, w)
+
+        visit(tree, "")
+    return refs
+
+
+def _package_prefix(mods: list[str]) -> str:
+    """Common dotted package prefix (e.g. 'src.book_generator.') so Used-by lines stay short."""
+    parts = [m.split(".") for m in mods if m and not m.endswith("__init__")]
+    parts = [p for p in parts if len(p) > 1]
+    if len(parts) < 2:
+        return ""
+    common = parts[0][:-1]
+    for m in parts[1:]:
+        i = 0
+        while i < min(len(common), len(m) - 1) and common[i] == m[i]:
+            i += 1
+        common = common[:i]
+    return ".".join(common) + "." if common else ""
+
+
+def _users(refs: dict[str, set[str]], name: str, mod: str, prefix: str) -> list[str]:
+    """Other modules' uses of `name`; an import line is dropped when that module also uses it."""
+    raw = sorted(u for u in refs.get(name, ()) if not u.startswith(f"{mod}:"))
+    used_in = {u.split(":")[0] for u in raw if not u.endswith(": import")}
+    out = []
+    for u in raw:
+        umod, where = u.split(":", 1)
+        if where.strip() == "import" and umod in used_in:
+            continue
+        short = umod[len(prefix):] if prefix and umod.startswith(prefix) else umod
+        out.append(f"{short}:{where}")
+    return out
+
+
+def used_by_lines(tree: ast.Module, mod: str, refs: dict[str, set[str]], prefix: str = "") -> list[str]:
+    """Two-level back-references: who uses each public name, then who reaches those users."""
+    lines: list[str] = []
+    for nm in _top_names(tree):
+        users = _users(refs, nm, mod, prefix)
+        if not users:
+            continue
+        more = f" (+{len(users) - 12} more)" if len(users) > 12 else ""
+        lines.append(f"- `{nm}` used by: " + "; ".join(users[:12]) + more)
+        second: list[str] = []
+        for u in users[:12]:
+            if u.endswith((": import", "<module>")):
+                continue
+            umod_short, where = u.split(":", 1)
+            caller = where.strip().replace(" (subclass)", "").split(".")[-1]
+            umod = umod_short if not prefix or umod_short.startswith(prefix) else prefix + umod_short
+            for v in _users(refs, caller, umod, prefix):
+                if v not in second and v not in users and not v.endswith(": import"):
+                    second.append(v)
+        if second:
+            lines.append(
+                "  - then reached from: " + "; ".join(second[:15])
+                + (f" (+{len(second) - 15} more)" if len(second) > 15 else "")
+            )
+    return lines
+
+
+def _enrich_python_modules(modules: dict[str, dict], sources: list[tuple[str, str, str]], cap: int) -> None:
+    trees: dict[str, ast.Module] = {}
+    parsed: list[tuple[str, str, str, str, ast.Module]] = []
+    for rel, slug, text in sources:
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            continue
+        mod = _py_module_name(rel)
+        trees[mod] = tree
+        parsed.append((rel, slug, mod, text, tree))
+    refs = _reference_index(trees)
+    prefix = _package_prefix(list(trees))
+    for rel, slug, mod, text, tree in parsed:
+        m = modules.get(slug)
+        if m is None:
+            continue
+        doc = (ast.get_docstring(tree) or "").strip()
+        first_class = next((n for n in tree.body if isinstance(n, ast.ClassDef)), None)
+        summary = doc.split("\n")[0].strip() or (
+            (ast.get_docstring(first_class) or "").strip().split("\n")[0].strip() if first_class else ""
+        )
+        code = text if len(text) <= cap else text[:cap] + "\n# ... (truncated)\n"
+        sections = m.setdefault("python", [])
+        sections.append({
+            "path": rel,
+            "module": mod,
+            "summary": summary,
+            "docstring": doc,
+            "symbols": _top_names(tree)[:40],
+            "constants": _constants(tree)[:60],
+            "used_by": used_by_lines(tree, mod, refs, prefix),
+            "code": code,
+        })
 
 
 def _module_name(rel: str, lang: str) -> str:
@@ -220,8 +418,10 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Scan modules/classes/functions")
     p.add_argument("--root", default=".")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--no-code-bodies", action="store_true",
+                   help="skip Python code bodies, constants and Used-by back-references")
     args = p.parse_args(argv)
-    data = scan_code_structure(Path(args.root))
+    data = scan_code_structure(Path(args.root), code_bodies=not args.no_code_bodies)
     if args.json:
         print(json.dumps(data, indent=2))
     else:
