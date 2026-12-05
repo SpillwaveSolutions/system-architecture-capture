@@ -484,6 +484,39 @@ def scrub_text(text: str, *, pii: bool = True, secrets: bool = True) -> tuple[st
     return out, labels
 
 
+# Source code needs a narrower generic rule than prose: the prose rule
+# redacts any `token = <8+ chars>` assignment, which in code wipes out ordinary
+# lines such as `token = os.environ.get("GITHUB_TOKEN")` or `skill_id: str = name`.
+# In code, redact the generic names only when the value is a string literal
+# (an UPPER_CASE literal is an env var name, not a secret, and is kept);
+# vendor key shapes (sk-, ghp_, AKIA, private keys, Bearer) are redacted as in prose.
+CODE_SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (
+        re.compile(
+            r"(?i)\b(\w*(?:api[_-]?key|token|secret|password|passwd|pwd)\w*)(['\"]?\s*(?::\s*[\w\[\]., |]+?\s*)?[:=]\s*)"
+            r"(['\"])(?=[^'\"\s]{8,}\3)(?!(?-i:[A-Z][A-Z0-9_]*)\3)[^'\"\s]+\3"
+        ),
+        r"\1\2\3[REDACTED_SECRET]\3",
+    ),
+    *SECRET_PATTERNS[1:],
+]
+_CODE_EMAIL = re.compile(r"(?<![\w.@])(?!git@)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+
+
+def scrub_code(text: str) -> tuple[str, list[str]]:
+    """Scrub secrets and email addresses from source code without erasing ordinary code."""
+    found: list[str] = []
+    out = text
+    for pat, repl in CODE_SECRET_PATTERNS:
+        if pat.search(out):
+            found.append("[REDACTED_SECRET]" if "SECRET" in repl else repl)
+        out = pat.sub(repl, out)
+    if _CODE_EMAIL.search(out):
+        found.append("[REDACTED_EMAIL]")
+        out = _CODE_EMAIL.sub("[REDACTED_EMAIL]", out)
+    return out, list(dict.fromkeys(found))
+
+
 def load_config(repo_root: Path) -> dict[str, Any]:
     candidates = [
         repo_root / ".sac" / "config.yml",

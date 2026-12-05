@@ -31,6 +31,8 @@ This is a **query-time retriever**, not a reverse-engineering walker. Do not con
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sac_search.py" "<query>" --repo . --limit 5 --json
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sac_search.py" "<query>" --repo . --sections 6 --summaries 8 --json
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sac_search.py" "<identifiers>" --repo . --sections 2 --summaries 4 --exclude <path#i> --json
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sac_pack.py" <seed> --repo . --tiny --summary
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sac_pack.py" <seed> --repo . --tiny --json
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sac_pack.py" <seed> --repo . --hops 2 --summary
@@ -48,6 +50,25 @@ Pass `--bundle` when the parent names a bundle. Fiction samples only (`sample-kn
 5. Deepen with `--hops 2` or `sac_blast_radius.py` when the question is impact/change risk. Cap 2 deepen steps.
 6. Prefer `--summary` on pack. Build the card from `--json` without pasting mermaid.
 7. Hand the card back. Stop.
+
+## Code questions (how / where / what value / who calls / what breaks)
+
+Measured in the second-brain retrieval lab (see `docs/retrieval-lab.md`):
+
+1. Read: `sac_search.py "<question>" --sections 6 --summaries 8 --json`. Read
+   the 8 summaries and the 6 best sections; do not open whole pages.
+2. Judge: is this enough to answer completely and exactly (names, values,
+   every affected place)? Module pages carry the code, `## Constants` with
+   values, and `## Used by (other modules)` with a second level
+   (`then reached from:`) for impact questions.
+3. If not, run up to **3** follow-up searches built from identifiers you saw
+   or expect (class, function, CONSTANT, config key, env var, module names):
+   `--sections 2 --summaries 4`, passing every section id already read with
+   `--exclude path#i`. At most **2** follow-up rounds, then stop.
+4. Put the facts that answer the question (with the module path) under
+   **Lead nodes**; name what is still missing under **Open gaps**.
+
+Pages captured from test files are skipped unless the query mentions tests.
 
 ## Rules
 

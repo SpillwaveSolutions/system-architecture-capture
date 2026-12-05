@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.6.0 — 2026-12-05
+
+Code retrieval core from the second-brain retrieval lab (planning-board #344).
+On frozen questions about a code base the lab never tuned on (skilz-cli),
+judged answer accuracy goes from **0.25 to 0.944** on held-out questions and
+from **0.31 to 0.84** on tuning questions. Full method and numbers:
+[docs/retrieval-lab.md](docs/retrieval-lab.md).
+
+### Added
+
+- **Python module pages carry the code.** `sac_scan_code_structure.py` adds
+  the module docstring, UPPER_CASE constants with values, the module source
+  (capped at 60,000 characters) and two-level "Used by" back-references (who
+  uses each public name in other modules, then who reaches those callers).
+  `sac_capture.py` writes them as `## Constants`, `## Code` and
+  `## Used by (other modules)`, and uses the docstring as the description and
+  symbol names as tags. `--no-code-bodies` turns this off. Python only.
+- **`sac_search.py` ranks with BM25 plus an identifier field.** Stemmed BM25
+  over title, description, tags and body, plus a second BM25 field of
+  identifiers (names, `FOO_BAR` constants and values, dotted packages, whole
+  and split into words).
+- **Best-section reads.** `--sections N --summaries M` returns the N best
+  sections (split at `def`/`class` lines and headings, about 2,000
+  characters) from the top M hits; `--exclude path#i` skips sections already
+  read.
+- **Reader loop** in `architecture-retriever`: 8 summaries and 6 sections,
+  then up to 2 rounds of at most 3 identifier searches.
+- `sac_common.scrub_code`: a code-safe secret scrubber (see Fixed).
+- `sac_graph.iter_link_edges` reads nested `rel:` maps as typed edges, like
+  project-knowledge-capture 0.10.2 and okf-plugin 0.8.4.
+
+### Changed
+
+- Search scores are BM25 floats, not substring counts. Class / Function /
+  Method stub hits are credited to their module page. Pages captured from
+  test files (new `test_code: true`) are skipped unless the query mentions
+  tests. Write-event audit records are no longer search results.
+
+### Fixed
+
+- Code bodies are scrubbed with `scrub_code`, not the prose rule. The prose
+  rule redacts any `token = <8+ chars>` and erased lines such as
+  `skill_info = resolve(skill_id)` and `git@github.com:` URLs. Code now
+  redacts generic secret names only when the value is a string literal
+  (UPPER_CASE env var names are kept) plus every vendor key shape.
+
+### How we measured it (methodology)
+
+- **Loop.** One change at a time against a fixed score; stop after three
+  non-improvements; held-out questions never used for tuning; the judge is
+  separate from the builder; winners confirmed with three repeats.
+- **Questions.** 41 facts on book-gen (where the levers were chosen) and 38
+  on skilz-cli (26 tuning / 12 held out, frozen before any run, used only to
+  check generalisation), each tied to the source files that prove it.
+- **Scoring.** Haiku answers from retrieved context; a separate Sonnet judge
+  grades against the gold answer without seeing the setup (correct 1,
+  partial 0.5). Recall@5 is reported separately.
+- **Before / after on this plugin's own output** (skilz-cli captured by
+  `sac_capture.py`, docs via `sac_ingest_wiki.py`, same reader loop):
+
+  | | Tuning | Held out | Retrieved tokens | Answer cost / q |
+  |---|---|---|---|---|
+  | 0.5.7 (1 run) | 0.308 | 0.250 | ~5k | ~$0.004 |
+  | 0.6.0 (3 runs) | 0.840 | 0.944 | ~7k | ~$0.005 |
+
+- **Not shipped:** book-gen extras (config facts, env vars, hierarchy,
+  registries, path words) did not beat the core on skilz-cli; the lazy
+  reader cut cost 68% but dropped held-out accuracy to 0.833; doc2query
+  phrases and an extra graph hop did not help.
+- **Cost.** All answering and judging ran through Claude Code on a
+  subscription; no paid API runs.
+
 ## 0.5.7 — 2026-09-19
 
 Retrieval-ladder patch: the rg search path no longer walks the bundle; fail-closed `find_rg`; stable result order. Closes [#45](https://github.com/SpillwaveSolutions/system-architecture-capture/issues/45) via [#46](https://github.com/SpillwaveSolutions/system-architecture-capture/pull/46).

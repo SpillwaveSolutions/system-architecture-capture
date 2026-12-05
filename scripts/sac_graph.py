@@ -15,11 +15,19 @@ from sac_common import iter_concepts, parse_frontmatter, resolve_knowledge_root 
 
 
 def iter_link_edges(src: str, fm: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """(src, tgt, rel) from frontmatter `links[]`. Shared by load_graph and pack."""
+    """(src, tgt, rel) from frontmatter `links[]` and a nested `rel:` map.
+
+    Shared by load_graph and pack. The `rel:` map form (``rel:`` / ``decides:`` /
+    ``- /x.md``) appears in PKC brains SAC reads; it used to be dropped."""
     out: list[tuple[str, str, str]] = []
-    for link in fm.get("links") or []:
-        if not isinstance(link, dict):
-            continue
+    items = [link for link in (fm.get("links") or []) if isinstance(link, dict)]
+    rel_map = fm.get("rel")
+    if isinstance(rel_map, dict):
+        for name, targets in rel_map.items():
+            for tgt in targets if isinstance(targets, list) else [targets]:
+                if isinstance(tgt, str) and tgt.strip():
+                    items.append({"target": tgt.strip(), "rel": str(name)})
+    for link in items:
         tgt = link.get("target")
         rel_type = link.get("rel") or "related_to"
         if not tgt:

@@ -1229,5 +1229,107 @@ class TestPackReverseIndex(unittest.TestCase):
         self.assertIn("flowchart", accel["mermaid"])
 
 
+class TestNestedRelMap(unittest.TestCase):
+    def test_iter_link_edges_reads_rel_map(self):
+        from sac_graph import iter_link_edges
+
+        fm, _ = parse_frontmatter(
+            "---\ntitle: M\nrel:\n  decides:\n    - /decisions/a.md\n  follows_up: /meetings/m0.md\n"
+            "links:\n  - target: /features/f.md\n    rel: discusses\n---\n"
+        )
+        self.assertEqual(
+            set(iter_link_edges("/meetings/m.md", fm)),
+            {
+                ("/meetings/m.md", "/features/f.md", "discusses"),
+                ("/meetings/m.md", "/decisions/a.md", "decides"),
+                ("/meetings/m.md", "/meetings/m0.md", "follows_up"),
+            },
+        )
+
+
+class TestCodeRetrievalCore(unittest.TestCase):
+    """Retrieval-lab core: Python module pages with code, constants and Used-by;
+    BM25 + identifier search with best-section reads; code-safe scrubbing."""
+
+    def _repo(self) -> Path:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        pkg = tmp / "src" / "shop"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("")
+        (pkg / "pricing.py").write_text(
+            '"""Price rules for the shop."""\n\nMAX_DISCOUNT_PCT = 40\nAPI_TOKEN = "abcd1234efgh5678"\n\n'
+            "def apply_discount(price, pct):\n    return price * (1 - min(pct, MAX_DISCOUNT_PCT) / 100)\n"
+        )
+        (pkg / "checkout.py").write_text(
+            '"""Checkout flow."""\nfrom shop.pricing import apply_discount\n\n'
+            "def total(cart):\n    return sum(apply_discount(i.price, i.pct) for i in cart)\n\n"
+            "def pay(cart):\n    return total(cart)\n"
+        )
+        (pkg / "api.py").write_text(
+            "from shop.checkout import total\n\ndef handler(cart):\n    return total(cart)\n"
+        )
+        tests = tmp / "tests"
+        tests.mkdir()
+        (tests / "test_pricing.py").write_text("def test_apply_discount():\n    assert True\n")
+        return tmp
+
+    def test_scanner_adds_code_constants_and_two_level_used_by(self):
+        from sac_scan_code_structure import scan_code_structure
+
+        data = scan_code_structure(self._repo())
+        mods = {m["name"]: m for m in data["modules"]}
+        py = mods["src.shop.pricing"]["python"][0]
+        self.assertEqual(py["summary"], "Price rules for the shop.")
+        self.assertIn("MAX_DISCOUNT_PCT = 40", py["constants"])
+        used = "\n".join(py["used_by"])
+        self.assertIn("`apply_discount` used by: shop.checkout: total", used)
+        self.assertIn("then reached from: shop.api: handler", used)
+        self.assertNotIn("python", mods["tests.test_pricing"])  # tests carry no code body
+        self.assertTrue(mods["tests.test_pricing"]["test"])
+
+    def test_capture_writes_module_page_and_search_finds_section(self):
+        repo = self._repo()
+        bundle = repo / "knowledge"
+        from sac_scan import full_scan
+
+        capture_scan(bundle, full_scan(repo), system_name="Shop", author="test/sac")
+        page = (bundle / "modules" / "src-shop-pricing.md").read_text(encoding="utf-8")
+        self.assertIn("## Code", page)
+        self.assertIn("## Used by (other modules)", page)
+        self.assertIn("API_TOKEN = \"[REDACTED_SECRET]\"", page)
+        self.assertNotIn("abcd1234efgh5678", page)
+        test_page = (bundle / "modules" / "tests-test_pricing.md").read_text(encoding="utf-8")
+        self.assertIn("test_code: true", test_page)
+
+        for use_rg in (False, True):
+            out = search(bundle, "what is the maximum discount percent", use_rg=use_rg, sections=2)
+            self.assertEqual(out["results"][0]["path"], "modules/src-shop-pricing.md", out["results"][:3])
+            self.assertIn("MAX_DISCOUNT_PCT", "\n".join(s["text"] for s in out["sections"]))
+        # identifier field: the exact function name finds its module, not the test stub
+        out = search(bundle, "apply_discount", use_rg=False)
+        self.assertEqual(out["results"][0]["path"], "modules/src-shop-pricing.md")
+        self.assertFalse(any("test" in r["path"] for r in out["results"]))
+        # unless the query asks about tests
+        out = search(bundle, "tests for apply_discount", use_rg=False)
+        self.assertTrue(any("tests-test_pricing" in r["path"] for r in out["results"]))
+
+    def test_scrub_code_keeps_ordinary_code(self):
+        from sac_common import scrub_code
+
+        src = (
+            'token = os.environ.get("GITHUB_TOKEN")\nTOKEN_ENV = "GITHUB_TOKEN"\n'
+            'skill_info = resolve(skill_id)\nurl = "git@github.com:o/r.git"\n'
+            'password: str = "hunter2hunter2"\nkey = "sk-abcdefghijklmnop"\n'
+        )
+        out, labels = scrub_code(src)
+        for keep in ('os.environ.get("GITHUB_TOKEN")', 'TOKEN_ENV = "GITHUB_TOKEN"',
+                     "skill_info = resolve(skill_id)", "git@github.com:o/r.git"):
+            self.assertIn(keep, out)
+        self.assertNotIn("hunter2hunter2", out)
+        self.assertNotIn("sk-abcdefghijklmnop", out)
+        self.assertTrue(labels)
+
+
 if __name__ == "__main__":
     unittest.main()
