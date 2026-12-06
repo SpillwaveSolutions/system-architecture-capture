@@ -5,6 +5,8 @@ CASES is the shared list from second-brain-core tests/test_okf_v03.py. Every
 value must read back unchanged through PyYAML (what OKF consumers use) and
 through this pack's own parser.
 """
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -62,6 +64,45 @@ class YamlSafeTest(unittest.TestCase):
             text = (Path(tmp) / "index.md").read_text(encoding="utf-8")
             self.assertEqual(yaml.safe_load(text.split("---", 2)[1])["title"], title)
             self.assertEqual(parse_frontmatter(text)[0]["title"], title)
+
+    def test_legacy_unicode_and_inline_fences(self):
+        value = "A---B 🚀\x7f"
+        legacy = json.dumps(value, ensure_ascii=True)
+        for encoded in (legacy, r'"A---B 🚀\u007f"'):
+            text = f"---\r\ntitle: {encoded}\r\ntags:\r\n  - {encoded}\r\n---\r\nbody---text"
+            self.assertEqual(parse_frontmatter(text), ({"title": value, "tags": [value]}, "body---text"))
+        literal = r"\ud83d\ude80"
+        for encoded in (json.dumps(literal), "'" + literal + "'"):
+            self.assertEqual(parse_frontmatter(f"---\ntitle: {encoded}\n---\n")[0]["title"], literal)
+
+    def test_pack_cli_handles_legacy_and_malformed_surrogates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "knowledge"
+            ensure_bundle(bundle)
+            folder = bundle / "services"
+            folder.mkdir(exist_ok=True)
+            page = folder / "seed: # 🪐\x7f.md"
+            title = "Title---value 🚀\x7f"
+            encoded = json.dumps(title)
+            source = f"---\ntype: Service\ntitle: {encoded}\ntags:\n  - {encoded}\n---\n\nBody\n"
+            page.write_text(source, encoding="utf-8")
+            out = Path(tmp) / "pack.md"
+            cmd = [sys.executable, str(ROOT / "scripts/sac_pack.py"), str(page.relative_to(bundle)),
+                   "--bundle", str(bundle), "--write", str(out)]
+            subprocess.run(cmd, check=True, capture_output=True)
+            rendered = out.read_bytes().decode("utf-8")
+            self.assertIn(title, rendered)
+
+            self.assertEqual(page.read_text(encoding="utf-8"), source)
+            for bad in (r"\ud800", r"\udc00", r"\ud800\ud801", r"\ud800x\udc00"):
+                with self.subTest(bad=bad):
+                    page.write_text(source.replace(encoded, '"' + bad + '"'), encoding="utf-8")
+                    proc = subprocess.run(cmd, capture_output=True)
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertIn("unpaired Unicode surrogate", proc.stderr.decode("utf-8"))
+                    self.assertIn(page.name, proc.stderr.decode("utf-8"))
+                    self.assertNotIn(b"Traceback", proc.stderr)
+                    self.assertEqual(out.read_text(encoding="utf-8"), rendered)
 
     def test_plain_words_stay_plain(self):
         text = dump_frontmatter({"title": "Plain words", "tags": ["a", "b-c"]})
