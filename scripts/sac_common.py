@@ -1097,7 +1097,7 @@ def ensure_bundle(bundle: Path, title: str = "System Architecture Knowledge") ->
         catalogs_md = "\n".join(f"- [{c.replace('-', ' ').title()}](/{c}/index.md)" for c in CATALOGS)
         content = f"""---
 okf_version: "0.2"
-title: {title}
+title: {_fmt_scalar(title)}
 description: System architecture knowledge capture — reverse-engineered topology as an OKF graph (SAC on PKC).
 timestamp: {utc_now()}
 tags: [sac, pkc, okf, architecture]
