@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sac_common import DEFAULT_RELATIONS, iter_concepts, parse_frontmatter, resolve_knowledge_root  # noqa: E402
+from sac_common import DEFAULT_RELATIONS, FrontmatterError, iter_concepts, parse_frontmatter, resolve_knowledge_root  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = ROOT / "schemas" / "types.json"
@@ -35,7 +35,11 @@ def validate_bundle(bundle: Path, *, schema: bool = False) -> dict:
         rel = "/" + str(p.relative_to(bundle)).replace("\\", "/")
         paths.add(rel)
         text = p.read_text(encoding="utf-8")
-        fm, body = parse_frontmatter(text)
+        try:
+            fm, body = parse_frontmatter(text, source=p)
+        except FrontmatterError as exc:
+            issues.append({"severity": "error", "kind": "frontmatter", "message": str(exc), "path": rel})
+            continue
         if not fm.get("type"):
             issues.append({"severity": "error", "kind": "missing_type", "message": f"{rel} missing type", "path": rel})
         if not fm.get("title"):

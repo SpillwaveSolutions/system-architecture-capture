@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sac_common import (  # noqa: E402
+    FrontmatterError,
     concept_ref,
     find_rg,
     is_concept_path,
@@ -79,7 +80,7 @@ def _parse_rel(bundle: Path, rel: str) -> tuple[dict, str]:
     if not fp.is_file():
         return {}, ""
     try:
-        return parse_frontmatter(fp.read_text(encoding="utf-8"))
+        return parse_frontmatter(fp.read_text(encoding="utf-8"), source=fp)
     except (OSError, UnicodeDecodeError):
         return {}, ""
 
@@ -529,15 +530,15 @@ def main(argv: list[str] | None = None) -> int:
     else:
         use_rg = None
     bundle = resolve_knowledge_root(Path(args.repo).resolve(), args.bundle)
-    data = pack(
-        bundle,
-        args.concept,
-        hops=args.hops,
-        max_nodes=args.max_nodes,
-        tiny=args.tiny,
-        use_rg=use_rg,
-    )
     try:
+        data = pack(
+            bundle,
+            args.concept,
+            hops=args.hops,
+            max_nodes=args.max_nodes,
+            tiny=args.tiny,
+            use_rg=use_rg,
+        )
         if args.mermaid:
             window, budget = resolve_pack_budget(args.max_tokens, args.window_tokens)
             tokens = estimate_tokens(data["mermaid"])
@@ -555,6 +556,9 @@ def main(argv: list[str] | None = None) -> int:
             md, meta = finalize_markdown(
                 data, max_tokens=args.max_tokens, window_tokens=args.window_tokens
             )
+    except FrontmatterError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     except PackBudgetError as exc:
         payload = {
             "error": "pack exceeds token budget",
