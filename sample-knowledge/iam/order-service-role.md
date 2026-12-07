@@ -2,12 +2,18 @@
 type: IamRole
 title: order-service-role
 description: IRSA/workload identity for order-service
-tags: [sac, iam]
+tags:
+  - sac
+  - iam
 status: active
 truth_state: current
-verified: true
 timestamp: "2026-08-09T00:00:00Z"
 links: []
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # order-service-role

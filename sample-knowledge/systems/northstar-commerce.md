@@ -2,12 +2,15 @@
 type: System
 title: Northstar Commerce
 description: "Multi-region e-commerce platform: catalog, cart, orders, payments, notifications"
-tags: [sac, system, commerce]
+tags:
+  - sac
+  - system
+  - commerce
 status: active
 truth_state: current
-verified: true
 sla: "99.9% API availability"
-owners: [platform-team]
+owners:
+  - platform-team
 timestamp: "2026-08-09T00:00:00Z"
 links:
   - target: /services/api-gateway.md
@@ -22,6 +25,11 @@ links:
     rel: contains
   - target: /services/notify-worker.md
     rel: contains
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Northstar Commerce

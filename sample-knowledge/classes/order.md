@@ -2,10 +2,11 @@
 type: Class
 title: Order
 description: Order aggregate root class
-tags: [class, domain]
+tags:
+  - class
+  - domain
 language: java
 status: active
-verified: true
 truth_state: current
 links:
   - target: /modules/order-domain.md
@@ -13,6 +14,11 @@ links:
   - target: /diagrams/order-domain-classes.md
     rel: illustrated_by
 timestamp: "2026-08-09T12:20:27Z"
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T12:20:27Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Order

@@ -2,19 +2,24 @@
 type: C4ContainerDiagram
 title: Northstar Commerce — C4 L2 Containers
 description: C4 level 2 containers view
-tags: [c4, c4-l2, diagram, generated]
+tags:
+  - c4
+  - c4-l2
+  - diagram
+  - generated
 diagram_format: mermaid
 diagram_kind: C4ContainerDiagram
 c4_level: 2
 status: active
 truth_state: current
-verified: false
-generated: true
 source: sac-c4
 links:
   - target: /systems/northstar-commerce.md
     rel: c4_view_of
 timestamp: "2026-08-09T12:27:08Z"
+x-sbc-legacy:
+  generated: true
+  verified: false
 ---
 
 # Northstar Commerce — C4 L2 Containers

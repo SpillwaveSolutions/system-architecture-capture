@@ -2,10 +2,13 @@
 type: Service
 title: Payment Service
 description: Payment authorization and capture via Stripe; PCI-scoped
-tags: [sac, service, payments, pci]
+tags:
+  - sac
+  - service
+  - payments
+  - pci
 status: active
 truth_state: current
-verified: true
 language: kotlin
 runtime: kubernetes
 timestamp: "2026-08-09T00:00:00Z"
@@ -18,6 +21,11 @@ links:
     rel: uses
   - target: /messaging/orders-bus.md
     rel: publishes_to
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Payment Service

@@ -2,10 +2,13 @@
 type: Service
 title: Notify Worker
 description: Serverless-style worker consuming order events and sending email/SMS
-tags: [sac, service, notifications, serverless]
+tags:
+  - sac
+  - service
+  - notifications
+  - serverless
 status: active
 truth_state: current
-verified: true
 language: python
 runtime: lambda
 timestamp: "2026-08-09T00:00:00Z"
@@ -14,6 +17,11 @@ links:
     rel: subscribes_to
   - target: /serverless/notify-worker-fn.md
     rel: runs_in
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Notify Worker

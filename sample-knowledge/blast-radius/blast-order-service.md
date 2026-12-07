@@ -2,14 +2,20 @@
 type: BlastRadius
 title: Blast radius of order-service
 description: Impact analysis if order-service is degraded
-tags: [sac, blast-radius]
+tags:
+  - sac
+  - blast-radius
 status: active
 truth_state: current
-verified: true
 timestamp: "2026-08-09T00:00:00Z"
 links:
   - target: /services/order-service.md
     rel: impacts
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Blast radius of order-service

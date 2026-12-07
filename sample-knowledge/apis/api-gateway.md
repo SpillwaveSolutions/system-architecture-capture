@@ -2,14 +2,21 @@
 type: ApiContract
 title: Public API Gateway
 description: OpenAPI 3 public surface for Northstar
-tags: [sac, api, public]
+tags:
+  - sac
+  - api
+  - public
 status: active
 truth_state: current
-verified: true
 protocol: https+json
 auth: bearer-jwt
 timestamp: "2026-08-09T00:00:00Z"
 links: []
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Public API Gateway

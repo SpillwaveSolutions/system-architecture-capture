@@ -2,12 +2,19 @@
 type: IamPolicy
 title: payments-least-privilege
 description: Payment service IAM policy
-tags: [sac, iam, pci]
+tags:
+  - sac
+  - iam
+  - pci
 status: active
 truth_state: current
-verified: true
 timestamp: "2026-08-09T00:00:00Z"
 links: []
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # payments-least-privilege

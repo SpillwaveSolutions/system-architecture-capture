@@ -2,16 +2,23 @@
 type: DecisionRecord
 title: Use event-driven checkout
 description: Orders publish domain events rather than sync notify calls
-tags: [sac, decision, adr]
+tags:
+  - sac
+  - decision
+  - adr
 status: accepted
 truth_state: current
-verified: true
 timestamp: "2026-08-09T00:00:00Z"
 links:
   - target: /services/order-service.md
     rel: decides
   - target: /services/notify-worker.md
     rel: decides
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Use event-driven checkout
