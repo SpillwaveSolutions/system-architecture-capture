@@ -2,14 +2,20 @@
 type: DataFlow
 title: Checkout data flow
 description: Client → gateway → cart/order/payment → events → notify
-tags: [sac, dataflow]
+tags:
+  - sac
+  - dataflow
 status: active
 truth_state: current
-verified: true
 timestamp: "2026-08-09T00:00:00Z"
 links:
   - target: /services/order-service.md
     rel: flows_to
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Checkout data flow

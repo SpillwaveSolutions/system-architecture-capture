@@ -184,6 +184,16 @@ Notable changes to **system-architecture-capture**. Newest first.
 
 ## Unreleased
 
+- **OKF v0.3 trust shapes (planning-board #365).** `write_concept` converts
+  the `verified: false` / `generated: true` booleans capture passes into
+  `generated: {by, at}` (with `at` = `timestamp`, so `stable_timestamp`
+  keeps reviews current) and `verified: [{by, at}]`. SAC never writes a
+  `human:` event; a script's `verified: true` is a machine event by
+  `sac/capture`, and a recapture never drops earlier events. New
+  `trust_tier`, `is_verified` and `concept_time` helpers read both the new
+  shape and a bundle migrated by the one-pass OKF v0.3 migration.
+  sample-knowledge trust fields are migrated (82 files, 0 held).
+
 ### Fixed
 
 - Re-synced `.opencode-plugin/plugin.json` (0.4.2 → 0.4.3) and the README version table, both missed by the 0.4.3 bump. The OpenCode manifest had been skipped by three consecutive releases.

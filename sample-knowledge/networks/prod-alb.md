@@ -2,14 +2,21 @@
 type: LoadBalancer
 title: prod-alb
 description: Public application load balancer
-tags: [sac, network, lb]
+tags:
+  - sac
+  - network
+  - lb
 status: active
 truth_state: current
-verified: true
 timestamp: "2026-08-09T00:00:00Z"
 links:
   - target: /services/api-gateway.md
     rel: connects_to
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # prod-alb

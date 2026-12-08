@@ -2,10 +2,12 @@
 type: Service
 title: API Gateway
 description: Edge gateway (Kong/Envoy) terminating TLS and routing to internal services
-tags: [sac, service, edge]
+tags:
+  - sac
+  - service
+  - edge
 status: active
 truth_state: current
-verified: true
 language: lua/go
 runtime: kubernetes
 timestamp: "2026-08-09T00:00:00Z"
@@ -24,6 +26,11 @@ links:
     rel: authorizes_with
   - target: /meshes/istio-mesh.md
     rel: secured_by
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # API Gateway

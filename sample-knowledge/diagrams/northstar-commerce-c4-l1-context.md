@@ -2,19 +2,24 @@
 type: C4ContextDiagram
 title: Northstar Commerce — C4 L1 Context
 description: C4 level 1 context view
-tags: [c4, c4-l1, diagram, generated]
+tags:
+  - c4
+  - c4-l1
+  - diagram
+  - generated
 diagram_format: mermaid
 diagram_kind: C4ContextDiagram
 c4_level: 1
 status: active
 truth_state: current
-verified: false
-generated: true
 source: sac-c4
 links:
   - target: /systems/northstar-commerce.md
     rel: c4_view_of
 timestamp: "2026-08-09T12:27:08Z"
+x-sbc-legacy:
+  generated: true
+  verified: false
 ---
 
 # Northstar Commerce — C4 L1 Context

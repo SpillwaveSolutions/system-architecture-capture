@@ -2,10 +2,10 @@
 type: Method
 title: Order.place
 description: Places the order and emits OrderPlaced
-tags: [method]
+tags:
+  - method
 language: java
 status: active
-verified: true
 truth_state: current
 links:
   - target: /classes/order.md
@@ -13,6 +13,11 @@ links:
   - target: /events/order-placed.md
     rel: emits
 timestamp: "2026-08-09T12:20:27Z"
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T12:20:27Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Order.place

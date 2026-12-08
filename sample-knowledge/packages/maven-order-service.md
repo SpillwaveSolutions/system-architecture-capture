@@ -2,15 +2,22 @@
 type: Package
 title: "com.northstar:order-service"
 description: Maven module for order-service
-tags: [sac, package, maven]
+tags:
+  - sac
+  - package
+  - maven
 ecosystem: maven
 language: java
-version: 1.18.0
+version: "1.18.0"
 status: active
 truth_state: current
-verified: true
 timestamp: "2026-08-09T00:00:00Z"
 links: []
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # com.northstar:order-service

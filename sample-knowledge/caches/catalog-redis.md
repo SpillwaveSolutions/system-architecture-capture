@@ -1,9 +1,10 @@
 ---
 title: Catalog Redis cache
 description: Hot product catalog cache.
-tags: [redis, cache]
+tags:
+  - redis
+  - cache
 status: active
-verified: true
 truth_state: current
 engine: redis
 links:
@@ -11,6 +12,11 @@ links:
     rel: caches
 type: Cache
 timestamp: "2026-08-09T11:07:21Z"
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T11:07:21Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Catalog Redis cache

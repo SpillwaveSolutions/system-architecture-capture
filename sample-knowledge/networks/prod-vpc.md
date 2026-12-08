@@ -2,11 +2,13 @@
 type: Vpc
 title: Production VPC
 description: Primary production network
-tags: [sac, network, vpc]
-cidr: 10.20.0.0/16
+tags:
+  - sac
+  - network
+  - vpc
+cidr: "10.20.0.0/16"
 status: active
 truth_state: current
-verified: true
 timestamp: "2026-08-09T00:00:00Z"
 links:
   - target: /networks/prod-private-a.md
@@ -15,6 +17,11 @@ links:
     rel: contains
   - target: /networks/sg-orders.md
     rel: contains
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Production VPC

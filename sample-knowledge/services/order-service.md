@@ -2,10 +2,12 @@
 type: Service
 title: Order Service
 description: Order lifecycle orchestration; publishes domain events
-tags: [sac, service, orders]
+tags:
+  - sac
+  - service
+  - orders
 status: active
 truth_state: current
-verified: true
 language: java
 runtime: kubernetes
 sla: p99 < 300ms place-order
@@ -35,6 +37,11 @@ links:
     rel: owned_by
   - target: /meshes/istio-mesh.md
     rel: secured_by
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Order Service

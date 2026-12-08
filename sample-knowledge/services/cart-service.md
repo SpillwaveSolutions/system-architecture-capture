@@ -2,10 +2,12 @@
 type: Service
 title: Cart Service
 description: Session shopping carts backed by Redis
-tags: [sac, service, cart]
+tags:
+  - sac
+  - service
+  - cart
 status: active
 truth_state: current
-verified: true
 language: go
 runtime: kubernetes
 timestamp: "2026-08-09T00:00:00Z"
@@ -18,6 +20,11 @@ links:
     rel: writes_to
   - target: /packages/go-cart-service.md
     rel: depends_on_package
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T00:00:00Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Cart Service

@@ -1,9 +1,11 @@
 ---
 title: OrderPlaced
 description: Domain event emitted when an order is confirmed.
-tags: [event, orders, kafka]
+tags:
+  - event
+  - orders
+  - kafka
 status: active
-verified: true
 truth_state: current
 links:
   - target: /services/order-service.md
@@ -12,6 +14,11 @@ links:
     rel: streams_to
 type: Event
 timestamp: "2026-08-09T11:07:21Z"
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T11:07:21Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # OrderPlaced

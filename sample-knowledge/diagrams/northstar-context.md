@@ -2,11 +2,13 @@
 type: ArchitectureDiagram
 title: Northstar context architecture
 description: ArchitectureDiagram for Northstar demo (mermaid)
-tags: [diagram, mermaid, northstar]
+tags:
+  - diagram
+  - mermaid
+  - northstar
 diagram_format: mermaid
 diagram_kind: ArchitectureDiagram
 status: active
-verified: true
 truth_state: current
 links:
   - target: /systems/northstar-commerce.md
@@ -14,6 +16,11 @@ links:
   - target: /systems/northstar-commerce.md
     rel: part_of
 timestamp: "2026-08-09T12:20:27Z"
+verified:
+  - by: okf-migrate/0.3
+    at: "2026-08-09T12:20:27Z"
+x-sbc-legacy:
+  verified: true
 ---
 
 # Northstar context architecture
