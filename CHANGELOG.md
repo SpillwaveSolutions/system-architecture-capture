@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.7.0 — 2026-12-08
+
+OKF v0.3 release. What changes for you:
+
+- **YAML-safe frontmatter.** Values that YAML would misread are quoted.
+- **Trust tiers.** `write_concept` writes `generated: {by, at}` and
+  `verified` events instead of booleans.
+- **OKF v0.3 validator in CI.** CI runs OKF's own v0.3 conformance check
+  against a baseline.
+
+### Methodology
+
+- **One-pass migration, tested on heavy legacy fixtures.** Second Brain
+  Core's `okf_migrate.py` does every OKF v0.3 repair in one pass. Its suite
+  (more than 270 tests) runs it on fixtures that carry the legacy spellings found in real
+  brains.
+- **Retrieval checked before and after.** Each apply runs the real recall and
+  the trust tier for every concept before and after the rewrite. If the
+  rewrite breaks recall, the run rolls back and keeps the old bytes.
+- **13 Tech Council review rounds.** Three reviewer seats (Grok, Codex, and
+  Claude Opus) graded the migration in each round. The final round passed at
+  79/100 with no reproduced blockers.
+- **A live repair of one private brain.** The migration ran on a
+  2,535-file private brain: it rewrote 2,293 files and held 242 for a later
+  fix. Retrieval did not change, and a second run found 0 changes.
+- **Derived ranking measured before release.** The retrieval lab ran
+  `OKF_RANK=derived` on the #315 KPIs. Recall and tokens were identical to
+  the default ranking, so derived ranking ships off.
+
+### Changed
+
+- **YAML-safe quoting (planning-board #363).** Frontmatter values that YAML
+  would misread are quoted on write.
+- **Trust shapes in `write_concept` (planning-board #365).** The booleans
+  that capture scripts pass become `generated: {by, at}` and `verified`
+  events.
+- **OKF v0.3 validator in CI (planning-board #367).** CI runs OKF's own v0.3
+  conformance check against a baseline. File mode honors the baseline.
+
 ## 0.6.0 — 2026-12-05
 
 Code retrieval core from the second-brain retrieval lab (planning-board #344).
