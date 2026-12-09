@@ -401,7 +401,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rg", action="store_true")
     p.add_argument("--no-rg", action="store_true")
     args = p.parse_args(argv)
-    bundle = resolve_knowledge_root(Path(args.repo).resolve(), args.bundle)
+    bundle = resolve_knowledge_root(Path(args.repo).resolve(), args.bundle, strict=True)
+    if not (bundle.is_dir() and (bundle / "index.md").is_file()):
+        print(f"error: bundle not found: {bundle} (no index.md). Pass --bundle; "
+              "search never falls back to another folder.", file=sys.stderr)
+        return 1
     if args.rg and args.no_rg:
         print("error: --rg and --no-rg are mutually exclusive", file=sys.stderr)
         return 2
