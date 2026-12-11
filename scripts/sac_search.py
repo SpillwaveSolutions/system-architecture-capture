@@ -4,7 +4,16 @@
 Ranking (measured in the second-brain retrieval lab, see docs/retrieval-lab.md):
 
 - BM25 (k1 1.5, b 0.75) over title, description, tags and body, with light
-  suffix stemming and stop words removed.
+  suffix stemming and English stop words removed. Matching is on whole word
+  tokens, never substrings: "if" does not match "verified", "log" does not
+  match "catalog".
+- Frontmatter other than title, description and tags is never scored. Trust,
+  provenance and lifecycle keys (``generated``, ``verified``, ``status``...)
+  are metadata, so an OKF migration cannot reorder results.
+- Collection statistics (document count, document frequency, average length)
+  come from the whole bundle, not from a per-query candidate pool, so a
+  page's score for a word does not depend on which other words the query
+  holds.
 - A second BM25 field of code identifiers, added to the base score: class and
   function names, FOO_BAR constants and their values, and dotted packages, each
   indexed whole and split into words ("ChapterGenerator" matches "chapter
@@ -12,9 +21,11 @@ Ranking (measured in the second-brain retrieval lab, see docs/retrieval-lab.md):
 - Ties break by path, so results are stable across engines.
 
 Pages captured from test files (``test_code: true``) are skipped unless the
-query mentions tests. Candidates are concepts containing at least one query word (ripgrep prefilter
-when available, else a scan). Collection statistics come from that candidate
-set, so the rg and scan engines give the same scores.
+query mentions tests (they still count in the collection statistics, so the
+statistics never depend on the query). The rg engine only lists the bundle's
+Markdown files (``rg --files``); it no longer prefilters by content, because
+a substring prefilter changed the statistics (SAC#57). Both engines read the
+same files and give the same scores.
 
 ``--sections N`` adds progressive disclosure: the bodies of the top
 ``--summaries`` hits are split at def/class lines and headings (about 2,000
@@ -28,22 +39,32 @@ import argparse
 import json
 import math
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sac_common import (  # noqa: E402
+    find_rg,
     is_concept_rel,
     iter_concepts,
     parse_frontmatter,
     resolve_knowledge_root,
-    rg_list_files,
 )
 
-STOP = set(
-    """a an and are as at be by can do does for from how i in is it of on or
-the this to what when where which who why with we our you your should""".split()
+# English stop words (the common NLTK list plus question words). Whole-word
+# tokens only, so removing them never hides a longer word that contains one.
+STOP = frozenset(
+    """a about above after again against all am an and any are aren as at be because
+been before being below between both but by can cannot could couldn did didn do does
+doesn doing don down during each few for from further had hadn has hasn have haven
+having he her here hers herself him himself his how i if in into is isn it its itself
+just ll me more most my myself no nor not now of off on once only or other ought our
+ours ourselves out over own re same shan she should shouldn so some such than that the
+their theirs them themselves then there these they this those through to too under
+until up ve very was wasn we were weren what when where which while who whom why will
+with won would wouldn you your yours yourself yourselves""".split()
 )
 
 SECTION_CHARS = 2000
@@ -75,8 +96,16 @@ def _stem(t: str) -> str:
     return t
 
 
+# A ticket-style reference (IF-123, PR-123, JIRA-42) is one token, matched whole.
+# Its letter part can be a stop word ("if"), so it is taken out before the word
+# split; otherwise IF-123 shrinks to "123" and PR-123 or "if 123 rows" match it.
+_REF = re.compile(r"(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9]{0,15}-\d+(?![A-Za-z0-9_-])")
+
+
 def tokenize(text: str) -> list[str]:
-    return [_stem(t) for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in STOP and len(t) > 1]
+    refs = [m.group(0).lower() for m in _REF.finditer(text)]
+    rest = _REF.sub(" ", text).lower()
+    return refs + [_stem(t) for t in re.findall(r"[a-z0-9]+", rest) if t not in STOP and len(t) > 1]
 
 
 def _split_ident(ident: str) -> list[str]:
@@ -104,28 +133,47 @@ def ident_tokens(text: str) -> list[str]:
 
 
 class BM25:
-    def __init__(self, corpus: dict[str, list[str]], k1: float = 1.5, b: float = 0.75):
+    """Okapi BM25. Statistics come from ``corpus`` unless ``stats`` (a
+    ``(n_docs, df, avgdl)`` triple from a larger collection) is given, which
+    lets a subset (sections of the top pages) be scored against whole-bundle
+    statistics."""
+
+    def __init__(
+        self,
+        corpus: dict[str, list[str]],
+        k1: float = 1.5,
+        b: float = 0.75,
+        stats: tuple[int, Counter, float] | None = None,
+    ):
         self.docs = corpus
         self.k1, self.b = k1, b
-        self.avgdl = sum(len(t) for t in corpus.values()) / max(1, len(corpus))
-        df = Counter(t for toks in corpus.values() for t in set(toks))
-        n = len(corpus)
+        if stats is None:
+            stats = corpus_stats(corpus.values())
+        n, df, self.avgdl = stats
         self.idf = {t: math.log(1 + (n - c + 0.5) / (c + 0.5)) for t, c in df.items()}
         self.tf = {p: Counter(toks) for p, toks in corpus.items()}
 
     def score(self, q: list[str]) -> dict[str, float]:
         out: dict[str, float] = {}
+        qset = [t for t in q if t in self.idf]  # repeats kept: query term frequency
         for p, tf in self.tf.items():
             dl = len(self.docs[p]) or 1
             s = 0.0
-            for t in q:
+            for t in qset:
                 f = tf.get(t, 0)
                 if f:
-                    s += self.idf.get(t, 0.0) * f * (self.k1 + 1) / (
+                    s += self.idf[t] * f * (self.k1 + 1) / (
                         f + self.k1 * (1 - self.b + self.b * dl / (self.avgdl or 1))
                     )
             out[p] = s
         return out
+
+
+def corpus_stats(docs) -> tuple[int, Counter, float]:
+    """(document count, document frequency, average length) of token lists."""
+    docs = list(docs)
+    df: Counter = Counter(t for toks in docs for t in set(toks))
+    return len(docs), df, (sum(len(t) for t in docs) / max(1, len(docs))) or 1.0
 
 
 def split_sections(body: str, cap: int = SECTION_CHARS) -> list[str]:
@@ -147,9 +195,36 @@ def split_sections(body: str, cap: int = SECTION_CHARS) -> list[str]:
 
 
 def _query_terms(query: str) -> list[str]:
-    """Words used to prefilter candidates: stemmed query words and identifier parts."""
+    """Whole-word query tokens: stemmed words and identifier parts, stop words removed."""
     terms = tokenize(query) + [t for t in ident_tokens(query) if "." not in t]
     return list(dict.fromkeys(t for t in terms if len(t) > 1))
+
+
+def _rg_concepts(bundle: Path) -> list[Path] | None:
+    """Concept files listed by ``rg --files`` (no content read, no per-file
+    resolve), or None when rg is unavailable."""
+    rg = find_rg()
+    if not rg:
+        return None
+    try:
+        proc = subprocess.run(
+            [rg, "--files", "--no-messages", "--glob", "*.md", "--glob", "*.markdown", str(bundle)],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode not in (0, 1):
+        return None
+    root = str(bundle)
+    out: list[Path] = []
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line.startswith(root):
+            continue
+        rel = line[len(root):].lstrip("/\\")
+        if is_concept_rel(rel) and ".sac" not in rel.split("/"):
+            out.append(bundle / rel)
+    return out
 
 
 def _summary_text(fm: dict) -> str:
@@ -173,69 +248,55 @@ def search(
 ) -> dict:
     terms = _query_terms(query)
     engine = "scan"
-    files: list[Path] | None = None
     if not terms:
         return {"query": query, "count": 0, "engine": engine, "results": []}
+    files: list[Path] | None = None
     if use_rg is not False:
-        # One alternation pattern: rg_list_files ANDs separate patterns, we want any word.
-        hits = rg_list_files(bundle, ["|".join(re.escape(t) for t in terms)], ignore_case=True)
-        if hits is not None:
+        files = _rg_concepts(bundle)
+        if files is not None:
             engine = "rg"
-            # rg_list_files returns resolved paths. Filter them as strings against
-            # the concept rules; never materialize iter_concepts() or call
-            # Path.resolve() per file on this path. Resolve the bundle ONCE, and
-            # rebuild each hit under the caller's `bundle`.
-            bundle_root = bundle.resolve()
-            files = []
-            for p in hits:
-                try:
-                    rel = p.relative_to(bundle_root).as_posix()
-                except ValueError:
-                    continue
-                if is_concept_rel(rel):
-                    files.append(bundle / rel)
     if files is None:
         files = iter_concepts(bundle)
 
-    # Pages scanned from test files compete with the code they test and carry no
-    # code body; leave them out unless the query is about tests.
+    # Every concept page enters the collection statistics. Pages scanned from
+    # test files compete with the code they test and carry no code body; they
+    # are left out of the ranking unless the query is about tests.
     want_tests = any(t.startswith("test") for t in tokenize(query))
     docs: dict[str, tuple[dict, str, str]] = {}
     for p in sorted(files, key=lambda x: x.as_posix()):
-        text = p.read_text(encoding="utf-8")
-        low = text.lower()
-        if not any(t in low for t in terms):
-            continue
-        fm, body = parse_frontmatter(text)
         rel = p.relative_to(bundle).as_posix()
         if rel.split("/", 1)[0] in AUDIT_DIRS:
             continue
-        if not want_tests and fm.get("test_code") is True:
-            continue
+        text = p.read_text(encoding="utf-8")
+        fm, body = parse_frontmatter(text)
         docs[rel] = (fm, body, text)
 
     if not docs:
         return {"query": query, "count": 0, "engine": engine, "results": []}
 
-    base = BM25({r: tokenize(_summary_text(fm) + "\n" + body) for r, (fm, body, _t) in docs.items()})
-    ident = BM25({r: ident_tokens(_summary_text(fm) + "\n" + body + " " + r) for r, (fm, body, _t) in docs.items()})
+    base_toks = {r: tokenize(_summary_text(fm) + "\n" + body) for r, (fm, body, _t) in docs.items()}
+    ident_toks = {r: ident_tokens(_summary_text(fm) + "\n" + body + " " + r) for r, (fm, body, _t) in docs.items()}
+    base = BM25(base_toks)
+    ident = BM25(ident_toks)
     q = tokenize(query)
     qi = ident_tokens(query) + q
     scores = base.score(q)
     for r, v in ident.score(qi).items():
         scores[r] = scores.get(r, 0.0) + v
+    if not want_tests:
+        scores = {r: v for r, v in scores.items() if docs[r][0].get("test_code") is not True}
 
     scores = _collapse_stubs(bundle, docs, scores)
     ranked = sorted((r for r, s in scores.items() if s > 0), key=lambda r: (-scores[r], r))
     results = []
+    word_re = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in terms) + r")", re.I)
     for r in ranked[: max(limit, summaries if sections else 0)]:
         fm, body, text = docs[r]
-        low = text.lower()
-        idx = low.find(terms[0])
+        m = word_re.search(body)
         snip = body.strip().replace("\n", " ")
-        if idx >= 0:
-            start = max(0, idx - 40)
-            snip = text[start : start + 160].replace("\n", " ")
+        if m:
+            start = max(0, m.start() - 40)
+            snip = body[start : start + 160].replace("\n", " ")
         results.append({
             "path": r,
             "title": fm.get("title") or Path(r).stem,
@@ -253,6 +314,7 @@ def search(
             query,
             sections,
             exclude or set(),
+            stats=corpus_stats(base_toks[r] + ident_toks[r] for r in base_toks),
         )
         out["summaries"] = [
             {k: x[k] for k in ("path", "title", "type", "description")} for x in results[:summaries]
@@ -295,9 +357,17 @@ def _collapse_stubs(bundle: Path, docs: dict, scores: dict[str, float]) -> dict[
 
 
 def best_sections(
-    bodies: dict[str, str], order: list[str], query: str, n: int, exclude: set[str]
+    bodies: dict[str, str],
+    order: list[str],
+    query: str,
+    n: int,
+    exclude: set[str],
+    stats: tuple[int, Counter, float] | None = None,
 ) -> list[dict]:
-    """Score every section of the given bodies against the query; return the best n."""
+    """Score every section of the given bodies against the query; return the best n.
+
+    ``stats`` are whole-bundle page statistics over the same token space; with
+    them a word's weight does not depend on which pages made the top list."""
     pool: dict[str, tuple[str, int, str]] = {}
     for path in order:
         for i, sec in enumerate(split_sections(bodies[path])):
@@ -307,7 +377,12 @@ def best_sections(
             pool[key] = (path, i, sec)
     if not pool:
         return []
-    bm = BM25({k: tokenize(v[2]) + ident_tokens(v[2]) for k, v in pool.items()})
+    toks = {k: tokenize(v[2]) + ident_tokens(v[2]) for k, v in pool.items()}
+    if stats is not None:
+        # Page-level df and N, section-level length normalisation.
+        n_docs, df, _avg = stats
+        stats = (n_docs, df, sum(len(t) for t in toks.values()) / max(1, len(toks)) or 1.0)
+    bm = BM25(toks, stats=stats)
     sc = bm.score(tokenize(query) + ident_tokens(query))
     rank = {p: r for r, p in enumerate(order)}
     best = sorted(pool, key=lambda k: (-sc.get(k, 0.0), rank[pool[k][0]], pool[k][1]))[:n]
@@ -334,7 +409,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rg", action="store_true")
     p.add_argument("--no-rg", action="store_true")
     args = p.parse_args(argv)
-    bundle = resolve_knowledge_root(Path(args.repo).resolve(), args.bundle)
+    bundle = resolve_knowledge_root(Path(args.repo).resolve(), args.bundle, strict=True)
+    if not (bundle.is_dir() and (bundle / "index.md").is_file()):
+        print(f"error: bundle not found: {bundle} (no index.md). Pass --bundle; "
+              "search never falls back to another folder.", file=sys.stderr)
+        return 1
     if args.rg and args.no_rg:
         print("error: --rg and --no-rg are mutually exclusive", file=sys.stderr)
         return 2

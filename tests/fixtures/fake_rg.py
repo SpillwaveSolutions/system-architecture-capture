@@ -3,6 +3,7 @@
 
 Understands:
   -l / --files-with-matches
+  --files (list files, no pattern)
   -i / --ignore-case
   -F / --fixed-strings
   --glob GLOB (including !negations)
@@ -39,9 +40,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--glob", action="append", default=[])
     p.add_argument("--no-messages", action="store_true")
     p.add_argument("--color", default="never")
-    p.add_argument("pattern")
+    p.add_argument("--files", action="store_true")
+    p.add_argument("pattern", nargs="?")
     p.add_argument("path", nargs="?", default=".")
     args = p.parse_args(argv)
+    if args.files:
+        # `rg --files PATH`: the single positional is the path.
+        root = Path(args.pattern or ".")
+        out = 0
+        for path in sorted(root.rglob("*")):
+            if path.is_file() and (not args.glob or match_globs(path.relative_to(root).as_posix(), args.glob)):
+                print(path)
+                out += 1
+        return 0 if out else 1
 
     root = Path(args.path).resolve()
     flags = re.I if args.ignore_case else 0

@@ -1331,5 +1331,112 @@ class TestCodeRetrievalCore(unittest.TestCase):
         self.assertTrue(labels)
 
 
+
+class TestSearchWholeWordCorpusStats(unittest.TestCase):
+    """SAC#57: whole words only, stop words dropped, trust frontmatter never
+    scored, collection statistics from the whole bundle."""
+
+    def _bundle(self, tmp: Path, trust: str) -> Path:
+        b = tmp / "knowledge"
+        pages = {
+            "components/alpha.md": ("Alpha", "Handles the retry budget when a call fails."),
+            "components/beta.md": ("Beta", "Writes the catalog and the dialog strings."),
+            "components/gamma.md": ("Gamma", "Different, specific modules modify state."),
+            "components/delta.md": ("Delta", "Retry budget, retry budget, retry budget."),
+        }
+        for rel, (title, body) in pages.items():
+            f = b / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(
+                f"---\ntype: Component\ntitle: {title}\ndescription: {title} page\n{trust}---\n\n{body}\n",
+                encoding="utf-8",
+            )
+        return b
+
+    def test_if_does_not_match_verified_and_trust_frontmatter_is_inert(self):
+        with tempfile.TemporaryDirectory() as td:
+            old = self._bundle(Path(td) / "old", "verified: false\ngenerated: true\n")
+            new = self._bundle(Path(td) / "new", "generated:\n  by: sac/capture\n  at: 2026-12-08T00:00:00Z\n")
+            for q in ("what if the retry budget fails", "retry budget"):
+                a = search(old, q, use_rg=False)
+                b = search(new, q, use_rg=False)
+                self.assertEqual(
+                    [(r["path"], r["score"]) for r in a["results"]],
+                    [(r["path"], r["score"]) for r in b["results"]],
+                    q,
+                )
+            # stop words alone match nothing; "log" never matches "catalog"/"dialog"
+            self.assertEqual(search(old, "if the and", use_rg=False)["count"], 0)
+            self.assertEqual(search(old, "log", use_rg=False)["count"], 0)
+            self.assertEqual(search(old, "verified", use_rg=False)["count"], 0)
+
+    def test_score_does_not_depend_on_other_query_words(self):
+        """Corpus-wide statistics: adding a word that matches other pages does
+        not change the score contribution of the words a page matches."""
+        with tempfile.TemporaryDirectory() as td:
+            b = self._bundle(Path(td), "")
+            one = {r["path"]: r["score"] for r in search(b, "retry", use_rg=False)["results"]}
+            two = {r["path"]: r["score"] for r in search(b, "retry catalog", use_rg=False)["results"]}
+            for path, sc in one.items():
+                self.assertAlmostEqual(two[path], sc, places=4)
+
+
+    def test_bad_or_missing_bundle_is_an_error(self):
+        """#406: search never falls back to another folder (such as
+        sample-knowledge) and never answers from a missing bundle."""
+        import subprocess
+        script = Path(__file__).resolve().parents[1] / "scripts" / "sac_search.py"
+        empty = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, empty, True)
+        (empty / "sample-knowledge").mkdir()
+        (empty / "sample-knowledge" / "index.md").write_text("---\ntitle: S\n---\n")
+        for args in (["--repo", str(empty)], ["--bundle", str(empty / "nowhere")]):
+            proc = subprocess.run([sys.executable, str(script), "anything", *args],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, (args, proc.stdout, proc.stderr))
+            self.assertIn("bundle not found", proc.stderr)
+
+class TestReferenceTokens(unittest.TestCase):
+    """#406 IF-reference probe: a ticket reference (IF-123) is one token matched
+    whole; its letter part is not dropped as the stop word "if"."""
+
+    PAGES = {
+        "if-ref": ("Payment retry rollout for IF-123", "IF-123 raises the payment gateway retry timeout from 5 to 15 seconds."),
+        "if-word": ("Gateway fallback rule", "Retry the payment gateway call if it times out, and stop if it fails three times."),
+        "if-substr": ("Notify verified users of config diff", "Notify verified users when the configuration diff is ready. Specify the identifier."),
+        "if-near-id": ("Refund export IF-1234", "IF-1234 adds a nightly refund export. It does not touch payment retries."),
+        "other-ref": ("Docs fix PR-123", "PR-123 fixes a typo in the README."),
+        "if-split": ("Batch row check", "Reject the batch if 123 rows or more fail validation."),
+    }
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.b = self.tmp / "knowledge"
+        for pid, (title, body) in self.PAGES.items():
+            f = self.b / "components" / f"{pid}.md"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"---\ntype: Component\ntitle: {title}\ndescription: {title}\n"
+                         f"verified:\n  by: human:test\n  at: 2026-12-08T00:00:00Z\n---\n\n{body}\n", encoding="utf-8")
+
+    def ids(self, q):
+        return [Path(r["path"]).stem for r in search(self.b, q, use_rg=False)["results"]]
+
+    def test_reference_found_first_and_matched_whole(self):
+        for q in ("IF-123", "What does IF-123 change?", "IF-123 payment retry timeout"):
+            got = self.ids(q)
+            self.assertEqual(got[0], "if-ref", (q, got))
+        got = self.ids("IF-123")
+        for bad in ("if-near-id", "other-ref", "if-split", "if-word", "if-substr"):
+            self.assertNotIn(bad, got)
+
+    def test_plain_if_and_absent_reference_return_nothing(self):
+        self.assertEqual(self.ids("if"), [])
+        self.assertEqual(self.ids("IF-999"), [])
+        self.assertEqual(self.ids("what happens if the gateway times out"),
+                         self.ids("what happens the gateway times out"))
+        self.assertNotIn("if-substr", self.ids("if"))
+
+
 if __name__ == "__main__":
     unittest.main()
