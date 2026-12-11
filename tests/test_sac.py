@@ -1396,5 +1396,47 @@ class TestSearchWholeWordCorpusStats(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, (args, proc.stdout, proc.stderr))
             self.assertIn("bundle not found", proc.stderr)
 
+class TestReferenceTokens(unittest.TestCase):
+    """#406 IF-reference probe: a ticket reference (IF-123) is one token matched
+    whole; its letter part is not dropped as the stop word "if"."""
+
+    PAGES = {
+        "if-ref": ("Payment retry rollout for IF-123", "IF-123 raises the payment gateway retry timeout from 5 to 15 seconds."),
+        "if-word": ("Gateway fallback rule", "Retry the payment gateway call if it times out, and stop if it fails three times."),
+        "if-substr": ("Notify verified users of config diff", "Notify verified users when the configuration diff is ready. Specify the identifier."),
+        "if-near-id": ("Refund export IF-1234", "IF-1234 adds a nightly refund export. It does not touch payment retries."),
+        "other-ref": ("Docs fix PR-123", "PR-123 fixes a typo in the README."),
+        "if-split": ("Batch row check", "Reject the batch if 123 rows or more fail validation."),
+    }
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.b = self.tmp / "knowledge"
+        for pid, (title, body) in self.PAGES.items():
+            f = self.b / "components" / f"{pid}.md"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"---\ntype: Component\ntitle: {title}\ndescription: {title}\n"
+                         f"verified:\n  by: human:test\n  at: 2026-12-08T00:00:00Z\n---\n\n{body}\n", encoding="utf-8")
+
+    def ids(self, q):
+        return [Path(r["path"]).stem for r in search(self.b, q, use_rg=False)["results"]]
+
+    def test_reference_found_first_and_matched_whole(self):
+        for q in ("IF-123", "What does IF-123 change?", "IF-123 payment retry timeout"):
+            got = self.ids(q)
+            self.assertEqual(got[0], "if-ref", (q, got))
+        got = self.ids("IF-123")
+        for bad in ("if-near-id", "other-ref", "if-split", "if-word", "if-substr"):
+            self.assertNotIn(bad, got)
+
+    def test_plain_if_and_absent_reference_return_nothing(self):
+        self.assertEqual(self.ids("if"), [])
+        self.assertEqual(self.ids("IF-999"), [])
+        self.assertEqual(self.ids("what happens if the gateway times out"),
+                         self.ids("what happens the gateway times out"))
+        self.assertNotIn("if-substr", self.ids("if"))
+
+
 if __name__ == "__main__":
     unittest.main()
