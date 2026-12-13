@@ -1430,6 +1430,22 @@ class TestRankWeights(unittest.TestCase):
         self.assertIn("test_ledger_0", self.scores("ledger test"))
 
 
+class TestStemCollapse(unittest.TestCase):
+    """#406 lab score (L6): words that share a Porter2 stem count once."""
+
+    def test_folded_words_score_like_one(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        b = tmp / "knowledge"
+        for name, title, body in (("a", "Alpha", "code review notes"), ("b", "Beta", "release plan")):
+            f = b / "components" / f"{name}.md"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"---\ntype: Component\ntitle: {title}\n---\n\n{body}\n", encoding="utf-8")
+        one = search(b, "code", use_rg=False)["results"][0]["score"]
+        two = search(b, "coding code", use_rg=False)["results"][0]["score"]
+        self.assertEqual(one, two)
+
+
 class TestReferenceTokens(unittest.TestCase):
     """#406 IF-reference probe: a ticket reference (IF-123) is one token matched
     whole; its letter part is not dropped as the stop word "if"."""

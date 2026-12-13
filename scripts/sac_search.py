@@ -296,8 +296,11 @@ def search(
     ident_toks = {r: ident_tokens(_summary_text(fm) + "\n" + body + " " + r) for r, (fm, body, _t) in docs.items()}
     base = BM25(base_toks)
     ident = BM25(ident_toks)
-    q = tokenize(query)
-    qi = ident_tokens(query) + q
+    # Porter2 folds different words into one stem ("coding", "code"); a stem is
+    # counted once per query so a folded pair does not weigh twice (#406 lab
+    # score, L6).
+    q = list(dict.fromkeys(tokenize(query)))
+    qi = list(dict.fromkeys(ident_tokens(query) + q))
     scores = base.score(q)
     for r, v in ident.score(qi).items():
         scores[r] = scores.get(r, 0.0) + v
