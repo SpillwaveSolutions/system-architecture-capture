@@ -1396,6 +1396,40 @@ class TestSearchWholeWordCorpusStats(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, (args, proc.stdout, proc.stderr))
             self.assertIn("bundle not found", proc.stderr)
 
+class TestRankWeights(unittest.TestCase):
+    """#406 lab score (L1): test pages stay out of the statistics unless the
+    query is about tests, and the page named for a word outranks a long page
+    that mentions it in passing."""
+
+    def page(self, name, title, body, test=False):
+        f = self.b / "components" / f"{name}.md"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        extra = "test_code: true\n" if test else ""
+        f.write_text(f"---\ntype: Component\ntitle: {title}\n{extra}---\n\n{body}\n", encoding="utf-8")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.b = self.tmp / "knowledge"
+        filler = " ".join(f"word{i}" for i in range(80))
+        self.page("ledger", "Ledger", "Stores postings.")
+        self.page("ops", "Nightly operations", f"{filler} ledger {filler} ledger check {filler}")
+
+    def scores(self, q):
+        return {Path(r["path"]).stem: r["score"] for r in search(self.b, q, use_rg=False)["results"]}
+
+    def test_title_page_first(self):
+        got = [Path(r["path"]).stem for r in search(self.b, "ledger", use_rg=False)["results"]]
+        self.assertEqual(got[0], "ledger", got)
+
+    def test_test_pages_do_not_change_scores(self):
+        before = self.scores("ledger postings")
+        for i in range(5):
+            self.page(f"test_ledger_{i}", f"test ledger {i}", "ledger ledger postings " * 20, test=True)
+        self.assertEqual(self.scores("ledger postings"), before)
+        self.assertIn("test_ledger_0", self.scores("ledger test"))
+
+
 class TestReferenceTokens(unittest.TestCase):
     """#406 IF-reference probe: a ticket reference (IF-123) is one token matched
     whole; its letter part is not dropped as the stop word "if"."""
