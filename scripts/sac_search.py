@@ -21,9 +21,10 @@ Ranking (measured in the second-brain retrieval lab, see docs/retrieval-lab.md):
   generator"; "aggregate_responses" matches the name and its words).
 - Ties break by path, so results are stable across engines.
 
-Pages captured from test files (``test_code: true``) are skipped unless the
-query mentions tests (they still count in the collection statistics, so the
-statistics never depend on the query). The rg engine only lists the bundle's
+Pages captured from test files (``test_code: true``) are skipped, and left
+out of the collection statistics, unless the query mentions tests (so there
+are two fixed statistic sets, with and without test pages). Title words count
+``TITLE_WEIGHT`` times. The rg engine only lists the bundle's
 Markdown files (``rg --files``); it no longer prefilters by content, because
 a substring prefilter changed the statistics (SAC#57). Both engines read the
 same files and give the same scores.
@@ -228,6 +229,10 @@ def _rg_concepts(bundle: Path) -> list[Path] | None:
     return out
 
 
+# A title hit counts this many times in the base field (#406 lab score, L1).
+TITLE_WEIGHT = 3
+
+
 def _summary_text(fm: dict) -> str:
     tags = fm.get("tags") or []
     if not isinstance(tags, list):
@@ -275,7 +280,19 @@ def search(
     if not docs:
         return {"query": query, "count": 0, "engine": engine, "results": []}
 
-    base_toks = {r: tokenize(_summary_text(fm) + "\n" + body) for r, (fm, body, _t) in docs.items()}
+    # Test pages leave both the ranking and the statistics unless the query is
+    # about tests: counted in the statistics they inflated common words and
+    # lengths and let long wiki pages beat the short module page (#406 lab
+    # score, L1). The title is counted TITLE_WEIGHT times, as a page named for
+    # a word is the best evidence for it.
+    if not want_tests:
+        docs = {r: v for r, v in docs.items() if v[0].get("test_code") is not True}
+        if not docs:
+            return {"query": query, "count": 0, "engine": engine, "results": []}
+    base_toks = {
+        r: tokenize(str(fm.get("title") or "")) * (TITLE_WEIGHT - 1) + tokenize(_summary_text(fm) + "\n" + body)
+        for r, (fm, body, _t) in docs.items()
+    }
     ident_toks = {r: ident_tokens(_summary_text(fm) + "\n" + body + " " + r) for r, (fm, body, _t) in docs.items()}
     base = BM25(base_toks)
     ident = BM25(ident_toks)
@@ -284,8 +301,6 @@ def search(
     scores = base.score(q)
     for r, v in ident.score(qi).items():
         scores[r] = scores.get(r, 0.0) + v
-    if not want_tests:
-        scores = {r: v for r, v in scores.items() if docs[r][0].get("test_code") is not True}
 
     scores = _collapse_stubs(bundle, docs, scores)
     ranked = sorted((r for r, s in scores.items() if s > 0), key=lambda r: (-scores[r], r))
