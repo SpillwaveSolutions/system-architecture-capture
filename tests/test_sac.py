@@ -1430,6 +1430,22 @@ class TestRankWeights(unittest.TestCase):
         self.assertIn("test_ledger_0", self.scores("ledger test"))
 
 
+class TestStemCollapse(unittest.TestCase):
+    """#406 lab score (L6): words that share a Porter2 stem count once."""
+
+    def test_folded_words_score_like_one(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        b = tmp / "knowledge"
+        for name, title, body in (("a", "Alpha", "code review notes"), ("b", "Beta", "release plan")):
+            f = b / "components" / f"{name}.md"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"---\ntype: Component\ntitle: {title}\n---\n\n{body}\n", encoding="utf-8")
+        one = search(b, "code", use_rg=False)["results"][0]["score"]
+        two = search(b, "coding code", use_rg=False)["results"][0]["score"]
+        self.assertEqual(one, two)
+
+
 class TestReferenceTokens(unittest.TestCase):
     """#406 IF-reference probe: a ticket reference (IF-123) is one token matched
     whole; its letter part is not dropped as the stop word "if"."""
@@ -1470,6 +1486,74 @@ class TestReferenceTokens(unittest.TestCase):
         self.assertEqual(self.ids("what happens if the gateway times out"),
                          self.ids("what happens the gateway times out"))
         self.assertNotIn("if-substr", self.ids("if"))
+
+class TestStemmingAndWholeWords(unittest.TestCase):
+    """Porter2 stemming on both sides, whole words only, identifiers intact."""
+
+    # Frozen Porter2 stems (snowballstemmer 2.2.0). A change here changes ranking.
+    FROZEN = {
+        "table": "tabl", "tables": "tabl", "pipelines": "pipelin", "classes": "class",
+        "process": "process", "processes": "process", "created": "creat", "creating": "creat",
+        "queries": "queri", "sources": "sourc", "caches": "cach", "used": "use",
+        "running": "run", "statuses": "status", "databases": "databas", "scheduled": "schedul",
+        "logging": "log", "catalog": "catalog", "notify": "notifi", "diff": "diff",
+    }
+    PAIRS = [("table", "tables"), ("pipeline", "pipelines"), ("class", "classes"),
+             ("process", "processes"), ("create", "created"), ("query", "queries"),
+             ("source", "sources"), ("cache", "caches"), ("use", "used"), ("run", "running"),
+             ("database", "databases"), ("status", "statuses"), ("schedule", "scheduled")]
+
+    def test_frozen_porter2_stems(self):
+        import okf_stem
+        for word, want in self.FROZEN.items():
+            self.assertEqual(okf_stem.stem(word), want, word)
+
+    def test_inflections_share_one_token(self):
+        from sac_search import tokenize
+        for a, b in self.PAIRS:
+            self.assertEqual(tokenize(a), tokenize(b), (a, b))
+
+    def test_stop_and_short_words_never_become_tokens(self):
+        from sac_search import _query_terms, tokenize
+        self.assertEqual(tokenize("if it is a"), [])
+        self.assertEqual(_query_terms("what if"), [])
+
+    def test_identifiers_survive_stemming_and_stop_words(self):
+        from sac_search import ident_tokens
+        toks = ident_tokens("ChapterGenerator MAX_RETRIES = 5 foo.bar.baz aggregate_responses")
+        for t in ("chaptergenerator", "max_retries", "5", "foo.bar.baz", "foo.bar",
+                  "aggregate_responses", "chapter", "generat", "max", "retri", "respons"):
+            self.assertIn(t, toks, t)
+
+    def _bundle(self, tmp: Path) -> Path:
+        b = tmp / "knowledge"
+        pages = {
+            "components/notifier.md": ("Notifier", "Sends notify events and computes a diff of the tables."),
+            "components/gate.md": ("Gate", "Runs if the pipeline was created."),
+            "components/writer.md": ("Writer", "Writes the catalog and the dialog strings."),
+        }
+        for rel, (title, body) in pages.items():
+            f = b / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"---\ntype: Component\ntitle: {title}\ndescription: {title} page\n---\n\n{body}\n",
+                         encoding="utf-8")
+        return b
+
+    def test_search_if_never_matches_notify_or_diff(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = self._bundle(Path(td))
+            for engine in (False, None):
+                self.assertEqual(search(b, "if", use_rg=engine)["count"], 0)
+                self.assertEqual(search(b, "ie", use_rg=engine)["count"], 0)
+                self.assertEqual(search(b, "tif", use_rg=engine)["count"], 0)
+
+    def test_search_matches_inflected_forms(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = self._bundle(Path(td))
+            hits = [r["path"] for r in search(b, "table", use_rg=False)["results"]]
+            self.assertEqual(hits, ["components/notifier.md"])
+            hits = [r["path"] for r in search(b, "pipelines creation", use_rg=False)["results"]]
+            self.assertEqual(hits[:1], ["components/gate.md"])
 
 
 if __name__ == "__main__":

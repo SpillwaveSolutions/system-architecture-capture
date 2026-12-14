@@ -3,8 +3,9 @@
 
 Ranking (measured in the second-brain retrieval lab, see docs/retrieval-lab.md):
 
-- BM25 (k1 1.5, b 0.75) over title, description, tags and body, with light
-  suffix stemming and English stop words removed. Matching is on whole word
+- BM25 (k1 1.5, b 0.75) over title, description, tags and body, with
+  Porter2 stemming (``okf_stem.py``, same stemmer on index and query) and
+  English stop words removed. Matching is on whole word
   tokens, never substrings: "if" does not match "verified", "log" does not
   match "catalog".
 - Frontmatter other than title, description and tags is never scored. Trust,
@@ -46,6 +47,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import okf_stem  # noqa: E402
 from sac_common import (  # noqa: E402
     find_rg,
     is_concept_rel,
@@ -91,10 +93,9 @@ _SECTION_START = re.compile(r"^(?=(?:async def |def |class |    (?:async )?def |
 
 
 def _stem(t: str) -> str:
-    for suf in ("ing", "ies", "ed", "es", "s"):
-        if len(t) > len(suf) + 3 and t.endswith(suf):
-            return t[: -len(suf)] + ("y" if suf == "ies" else "")
-    return t
+    """Porter2 stem (``okf_stem``). Index and query both call this, so
+    "table"/"tables" and "create"/"created" land on one token."""
+    return okf_stem.stem(t)
 
 
 # A ticket-style reference (IF-123, PR-123, JIRA-42) is one token, matched whole.
@@ -295,8 +296,11 @@ def search(
     ident_toks = {r: ident_tokens(_summary_text(fm) + "\n" + body + " " + r) for r, (fm, body, _t) in docs.items()}
     base = BM25(base_toks)
     ident = BM25(ident_toks)
-    q = tokenize(query)
-    qi = ident_tokens(query) + q
+    # Porter2 folds different words into one stem ("coding", "code"); a stem is
+    # counted once per query so a folded pair does not weigh twice (#406 lab
+    # score, L6).
+    q = list(dict.fromkeys(tokenize(query)))
+    qi = list(dict.fromkeys(ident_tokens(query) + q))
     scores = base.score(q)
     for r, v in ident.score(qi).items():
         scores[r] = scores.get(r, 0.0) + v
