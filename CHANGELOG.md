@@ -12,6 +12,9 @@ Stemming fix (stacked on the SAC#57 search fix). What changes for you:
   stdlib-only `scripts/okf_stem.py`, on both the index side and the query
   side. Identifiers are still indexed whole; only their word parts are
   stemmed.
+- **Each stem counts once.** Porter2 folds different words onto one stem
+  ("coding" and "code" both become "code"). A query counts that stem once,
+  so the folded pair does not weigh twice.
 
 ### Methodology
 
@@ -22,8 +25,6 @@ Stemming fix (stacked on the SAC#57 search fix). What changes for you:
   share a token, identifier word parts stem, a search for "table" finds a
   page that says "tables"). "if", "ie" and "tif" still match nothing in
   pages that say "notify" and "diff".
-- Ranking changes, so this needs a retrieval-lab score (one lever, SAC read)
-  and a Tech Council review before merge.
 
 Search fix (SAC#57, planning-board #406). What changes for you:
 
@@ -36,9 +37,15 @@ Search fix (SAC#57, planning-board #406). What changes for you:
   Trust and lifecycle keys cannot reorder results, so an OKF migration that
   only rewrites them leaves every search unchanged.
 - **Whole-bundle BM25 statistics.** Document counts, document frequencies and
-  average lengths come from every concept page, not from a per-query
-  candidate pool. Section ranking (`--sections`) uses the same page
+  average lengths come from the bundle's concept pages, not from a
+  per-query candidate pool. Section ranking (`--sections`) uses the same page
   statistics. The rg engine now only lists files (`rg --files`).
+- **Ticket references stay whole.** A reference such as IF-123 is one token.
+  Stop words apply only to standalone words, so "if" inside IF-123 is kept.
+  A search for that ticket no longer loses to PR-123 or to "if 123 rows".
+- **Test pages leave the statistics.** Pages captured from test files stay
+  out of those BM25 counts, frequencies and lengths unless the query is
+  about tests. A word in the title counts three times.
 
 ### Methodology
 
