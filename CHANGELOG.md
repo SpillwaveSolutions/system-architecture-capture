@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+Search fix (SAC#57, planning-board #406). What changes for you:
+
+- **Whole words only.** `sac_search.py` matched query words as raw substrings
+  against the whole file, so "if" matched every page through `verified:` and
+  "log" matched "catalog". Matching now uses whole word tokens.
+- **Stop words.** The common English stop words (if, but, its, has, not,
+  ...) are dropped from queries and pages.
+- **Frontmatter is not content.** Only title, description and tags are scored.
+  Trust and lifecycle keys cannot reorder results, so an OKF migration that
+  only rewrites them leaves every search unchanged.
+- **Whole-bundle BM25 statistics.** Document counts, document frequencies and
+  average lengths come from every concept page, not from a per-query
+  candidate pool. Section ranking (`--sections`) uses the same page
+  statistics. The rg engine now only lists files (`rg --files`).
+
+### Methodology
+
+- Two new tests fail on 0.7.0 and pass here: the old and new trust shapes
+  give identical results and scores, and a page's score does not change when
+  the query adds a word that matches other pages.
+- Results from the retrieval lab tuning before this fix were measured on the
+  old pre-filter. They are being re-measured under planning-board #406 before
+  any tuned default changes.
+
 ## 0.7.0 — 2026-12-08
 
 OKF v0.3 release. What changes for you:
