@@ -46,6 +46,10 @@ Search fix (SAC#57, planning-board #406). What changes for you:
 - **Test pages leave the statistics.** Pages captured from test files stay
   out of those BM25 counts, frequencies and lengths unless the query is
   about tests. A word in the title counts three times.
+- **A missing or wrong bundle is an error** (`5e60b16`). Search used to fall
+  back to `sample-knowledge/` when the configured root was missing, so a
+  typo returned answers from sample data. It now exits 1 with "bundle not
+  found", and the bundle must contain a root `index.md`.
 
 ### Methodology
 
