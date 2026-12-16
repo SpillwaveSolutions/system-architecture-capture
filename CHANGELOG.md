@@ -2,7 +2,46 @@
 
 ## Unreleased
 
-Stemming fix (stacked on the SAC#57 search fix). What changes for you:
+## 0.8.0 — 2026-12-16
+
+Search release. What changes for you:
+
+- **Search matches whole words.** "if" no longer matches `verified:` and
+  "log" no longer matches "catalog". Common stop words are dropped.
+- **Plural and tense forms match.** "table" finds "tables" and "create"
+  finds "created", through a stdlib-only Porter2 stemmer.
+- **Ranking is steadier.** BM25 statistics come from the whole bundle, only
+  title, description and tags are scored, and test pages stay out of the
+  statistics unless the query is about tests.
+- **Ticket references stay whole.** IF-123 is one token and no longer loses
+  to PR-123.
+- **A missing or wrong bundle is an error** instead of a silent fallback to
+  `sample-knowledge/`.
+
+### Methodology
+
+- **Each merged search change was scored as its own lever** in the
+  retrieval lab (planning-board #406) before merge. Stage 1 is a $0
+  deterministic recall and rank run of `sac_search.py` on frozen question
+  sets, main against the PR, each arm run twice with `PYTHONHASHSEED=0`.
+  Verdicts are ordered INVALID > HARM > PASS > NEUTRAL > HOLD. The SAC track
+  uses the frozen skilz-cli set (38 rows) and the book-gen set (59 training
+  rows, plus 12 holdout rows that are reported but not scored).
+- **Whole words, stop words, corpus BM25, IF-123 (SAC#58, lever L1).** It
+  first scored HOLD. The cause was test pages counted in the BM25
+  statistics. `acd7f29` took test pages out of the statistics and set the
+  title weight to 3. Rescored, L1 is NEUTRAL (3 questions better, 2 worse).
+- **Porter2 stemming (SAC#59, lever L6).** It first scored HOLD because
+  folded stems counted twice. `8159eef` counts each stem once per query.
+  Rescored, L6 is PASS (6 questions better, 1 worse).
+- **Review.** The scoring plan and every result set went through Tech
+  Council review (Grok, Codex and Claude Opus seats) over many rounds. The
+  final round (9d) passed at 75/100 with 0 blockers.
+- **Model spend: $0.** No LLM judge was run.
+
+### Stemming fix (SAC#59)
+
+Stacked on the SAC#57 search fix. What changes for you:
 
 - **Real stemming.** The old suffix chopper stripped "es" before "s" and
   never restored a final "e", so "table"/"tables", "class"/"classes",
@@ -16,7 +55,7 @@ Stemming fix (stacked on the SAC#57 search fix). What changes for you:
   ("coding" and "code" both become "code"). A query counts that stem once,
   so the folded pair does not weigh twice.
 
-### Methodology
+#### Methodology
 
 - `okf_stem.py` matches snowballstemmer 2.2.0 on all 42,646 words of
   snowball-data's english/voc.txt. The same file (sha256 8ec784f0) ships in
@@ -26,7 +65,9 @@ Stemming fix (stacked on the SAC#57 search fix). What changes for you:
   page that says "tables"). "if", "ie" and "tif" still match nothing in
   pages that say "notify" and "diff".
 
-Search fix (SAC#57, planning-board #406). What changes for you:
+### Search fix (SAC#57 issue, SAC#58 PR, planning-board #406)
+
+What changes for you:
 
 - **Whole words only.** `sac_search.py` matched query words as raw substrings
   against the whole file, so "if" matched every page through `verified:` and
@@ -51,7 +92,7 @@ Search fix (SAC#57, planning-board #406). What changes for you:
   typo returned answers from sample data. It now exits 1 with "bundle not
   found", and the bundle must contain a root `index.md`.
 
-### Methodology
+#### Methodology
 
 - Two new tests fail on 0.7.0 and pass here: the old and new trust shapes
   give identical results and scores, and a page's score does not change when
